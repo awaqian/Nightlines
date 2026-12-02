@@ -1,0 +1,67 @@
+# Nightlines — Continuous Integration
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run types && npm run types:check
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install font tools
+        run: python -m pip install "fonttools[woff]"
+
+      - name: Build bundles
+        run: npm run build
+
+      - name: Obfuscate bundle (pinned javascript-obfuscator 4.1.1)
+        run: npx -y javascript-obfuscator@4.1.1 worker-single-file.js --output worker-single-file.obf.js --config config/obfuscate-config.json
+
+      - name: Syntax-check bundles
+        run: |
+          node --check worker-single-file.js
+          node --check worker-single-file.obf.js
+
+      - name: Full test suite
+        run: npm run test:all
+
+      - name: Dependency audit (fail on high/critical)
+        run: npm audit --audit-level=high
+
+      - name: Bundle size gate (fail over 1 MiB)
+        run: |
+          for f in worker-single-file.js worker-single-file.obf.js; do
+            size=$(stat -c%s "$f")
+            echo "$f: $size bytes"
+            if [ "$size" -gt 1048576 ]; then
+              echo "::error::$f exceeds 1 MiB ($size bytes)"
+              exit 1
+            fi
+          done
