@@ -1,0 +1,6 @@
+{
+  "_note": "Hanya memiliki satu pengaturan nyata: host. Jika dikosongkan, panel otomatis memakai domain tempat ia dibuka (perilaku normal di production). Nilai hanya perlu diisi untuk pratinjau file offline.",
+
+  "host": "",
+  "tunnelPath": "/?ed=2048"
+}

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="id" dir="ltr" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>NIGHTLINES | Installer Resmi</title><style nonce="{{NONCE}}">{{STYLE}}</style></head>
+<body>
+<svg class="symbols" aria-hidden="true"><defs>
+<symbol id="worker-mark" viewBox="0 0 32 32"><path d="M8 8h16v16H8ZM12 12h8v8h-8M12 2v6m8-6v6M12 24v6m8-6v6M2 12h6m-6 8h6m16-8h6m-6 8h6"/></symbol><symbol id="pages-mark" viewBox="0 0 32 32"><path d="M4 5h16l8 8v14H4ZM20 5v8h8M9 18h14M9 22h10"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+<symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="8" r="4"/><path d="m11 11 10 10m-5-5 3-3m-6 0 3-3"/></symbol>
+<symbol id="account" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3"/></symbol>
+<symbol id="box" viewBox="0 0 24 24"><path d="m3 6 9-4 9 4v13l-9 4-9-4ZM3 6l9 4 9-4M12 10v13M7 4l9 4"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 9 4v6c0 6-9 10-9 10S3 18 3 12V6Z"/><path d="m7 12 3 3 7-7"/></symbol>
+<symbol id="code" viewBox="0 0 24 24"><path d="m8 5-7 7 7 7m8-14 7 7-7 7M14 2l-4 20"/></symbol>
+<symbol id="cloud" viewBox="0 0 24 24"><path d="M6 19a5 5 0 1 1 0-10 7 7 0 0 1 14-1 5.5 5.5 0 0 1-1 11ZM12 11v11m-4-4 4 4 4-4"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L21 5"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13"/><path d="M16 8V3H3v13h5"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></symbol>
+</defs></svg>
+<main class="paper">
+  <div class="topline"><span>OFFICIAL / INSTALLER</span><span>Gratis · Sumber Terbuka · Tidak Untuk Dijual</span><button class="icon-btn" id="theme" type="button" title="Ubah tema" aria-label="Ubah tema"><svg><use href="#sun"/></svg></button></div>
+  <header class="masthead"><div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M6 6h40l12 12v40H6ZM46 6v12h12"/><path d="M18 46V22l28 24V22M12 52h40M18 13h20"/><circle cx="50" cy="13" r="2"/></svg></div><div><p class="eyebrow">Pasang gratis di akun Cloudflare Anda</p><h1>NIGHTLINES</h1><p class="subhead">Rilis resmi terbaru · 100% gratis</p></div></header>
+  <div class="rule"></div>
+  <div class="layout">
+    <section class="main-column">
+      <div class="section-heading"><span class="issue">01 / AKSES</span><h2>Mulai Instalasi</h2></div>
+      <form id="install" novalidate>
+        <div class="deployment-heading"><svg class="deployment-mark"><use id="target-icon" href="#worker-mark"/></svg><label for="install-target">1 · Lokasi pemasangan panel</label></div>
+        <select id="install-target" name="target"><option value="workers">Workers — workers.dev</option><option value="pages">Pages — pages.dev</option></select>
+        <p class="target-note" id="target-note">Membuat Worker baru dan namespace KV khusus</p>
+        <label for="token">2 · Token API Cloudflare</label>
+        <div class="token-field"><svg><use href="#key"/></svg><input id="token" type="password" dir="ltr" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Cloudflare API Token" aria-describedby="token-help"><button type="button" id="reveal" aria-label="Tampilkan atau sembunyikan token">Tampilkan</button></div>
+        <div class="form-meta"><small id="token-help">Buat token hanya melalui tautan berikut; cabut token setelah pemasangan selesai.</small><a href="{{TOKEN_TEMPLATE}}" data-workers="{{TOKEN_TEMPLATE}}" data-pages="{{PAGES_TOKEN_TEMPLATE}}" id="token-template" target="_blank" rel="noopener noreferrer">Buat token untuk metode pilihan <svg><use href="#arrow"/></svg></a></div>
+        <details class="permissions"><summary>Izin yang diperlukan metode pilihan</summary><p>Batasi cakupan token ke satu akun saja; token hanya perlu izin sesuai metode yang dipilih.</p><ul><li>Account Analytics · Read</li><li>Account Settings · Read</li><li id="deploy-permission">Workers Scripts · Edit</li><li>Workers KV Storage · Edit</li></ul></details>
+        <button class="primary" type="submit" id="go"><svg><use href="#cloud"/></svg><span id="go-label">3 · Pasang Panel Gratis</span><svg class="button-arrow"><use href="#back"/></svg></button>
+      </form>
+      <noscript><p class="error-note">Aktifkan JavaScript di browser untuk menampilkan progres pemasangan.</p></noscript>
+      <p class="form-status" id="form-status" role="status" aria-live="polite">Pilih metode pemasangan, buat token, lalu tekan Pasang Panel. Progres dan hasilnya akan tampil di sini.</p>
+      <section id="progress-section" hidden aria-label="Tahapan instalasi">
+        <div class="section-heading"><span class="issue">02 / DEPLOY</span><h2>Progres Instalasi</h2><span id="elapsed" class="mono">00:00</span></div>
+        <div class="progress-line" role="progressbar" aria-label="Progres instalasi" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress"><i id="progress-fill"></i></div>
+        <ol class="steps" id="steps">
+          <li data-step="account"><span class="step-icon"><svg><use href="#account"/></svg></span><div><strong>Identifikasi akun &amp; akses</strong><small>Memeriksa token dan akun tujuan</small></div><span class="step-state">Menunggu</span></li>
+          <li data-step="package"><span class="step-icon"><svg><use href="#box"/></svg></span><div><strong>Unduh rilis terbaru</strong><small>Repositori resmi awaqian/Nightlines</small></div><span class="step-state">Menunggu</span></li>
+          <li data-step="storage"><span class="step-icon"><svg><use href="#box"/></svg></span><div><strong>Buat ruang KV khusus</strong><small>Tanpa mengubah pengguna panel lain</small></div><span class="step-state">Menunggu</span></li>
+          <li data-step="security"><span class="step-icon"><svg><use href="#shield"/></svg></span><div><strong>Atur admin &amp; keamanan</strong><small>Kata sandi acak dan kunci setup publik</small></div><span class="step-state">Menunggu</span></li>
+          <li data-step="worker"><span class="step-icon"><svg><use href="#code"/></svg></span><div><strong>Unggah &amp; pasang panel</strong><small>Menautkan panel ke penyimpanan KV</small></div><span class="step-state">Menunggu</span></li>
+          <li data-step="publish"><span class="step-icon"><svg><use href="#cloud"/></svg></span><div><strong>Publikasikan alamat panel</strong><small>Mengaktifkan URL sesuai metode pilihan</small></div><span class="step-state">Menunggu</span></li>
+          <li data-step="verify"><span class="step-icon"><svg><use href="#check"/></svg></span><div><strong>Verifikasi &amp; tampilkan login</strong><small>Hasil ditampilkan di halaman ini</small></div><span class="step-state">Menunggu</span></li>
+        </ol>
+        <details id="log-panel"><summary>Rincian log kejadian</summary><ol class="event-log" id="event-log" aria-live="polite"></ol></details>
+      </section>
+      <section id="result" class="result" hidden aria-label="Hasil instalasi">
+        <div class="result-title"><svg><use href="#check"/></svg><h2>Panel Anda siap digunakan</h2><span class="mono" id="result-version"></span></div>
+        <p id="result-notice"></p><label>Alamat Panel</label><div class="value-row"><a id="panel-url" target="_blank" rel="noopener noreferrer"></a><button class="icon-btn" id="copy-url" type="button" aria-label="Salin alamat"><svg><use href="#copy"/></svg></button></div>
+        <label>Kata sandi admin — simpan sekarang</label><div class="value-row"><input id="password" type="password" readonly><button class="icon-btn" id="show-password" type="button" aria-label="Tampilkan kata sandi"><svg><use href="#key"/></svg></button><button class="icon-btn" id="copy-password" type="button" aria-label="Salin kata sandi"><svg><use href="#copy"/></svg></button></div>
+        <div class="result-actions"><a class="primary" id="open-panel" target="_blank" rel="noopener noreferrer">Buka Panel <svg><use href="#arrow"/></svg></a><button class="secondary" type="button" id="download">Simpan kredensial</button></div>
+        <small>Simpan kredensial login ini lalu cabut token instalasi Anda. Jika situs installer ini milik Anda sendiri, Anda dapat menghapusnya setelah selesai.</small>
+      </section>
+    </section>
+  </div>
+  <footer><span>NIGHTLINES · INSTALLER GRATIS</span><span>100% Gratis · Dilarang Diperjualbelikan</span></footer>
+</main><script nonce="{{NONCE}}">{{SCRIPT}}</script></body></html>

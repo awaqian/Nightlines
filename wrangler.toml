@@ -1,0 +1,33 @@
+name = "nightlines"
+main = "worker-single-file.js"
+compatibility_date = "2026-11-26"
+upload_source_maps = false
+
+# Cloudflare KV storage for multi-user panel, subscriptions, and routing settings.
+# Dashboard deploy: paste `worker-single-file.js` and bind a KV namespace named `KV`.
+# Wrangler CLI deploy: run `npx wrangler kv namespace create KV` and replace `id` below.
+[[kv_namespaces]]
+binding = "KV"
+id = "00000000000000000000000000000000"
+
+[vars]
+PROXYIP = ""
+
+# Optional: Native Workers Rate Limiting API (Wrangler v4 `[[ratelimits]]`).
+# When omitted, Nightlines falls back to DO/isolate login rate limiting.
+# [[ratelimits]]
+# name = "RATE_LIMITER"
+# namespace_id = "1001"
+# simple = { limit = 10, period = 60 }
+
+# Optional: Workers Analytics Engine (100k data points/day free tier).
+# When omitted, Nightlines performs a zero-cost no-op without KV writes.
+# [[analytics_engine_datasets]]
+# binding = "NL_ANALYTICS"
+# dataset = "nightlines_metrics"
+
+[observability]
+enabled = false
+
+[placement]
+mode = "smart"

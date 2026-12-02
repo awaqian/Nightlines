@@ -1,0 +1,16 @@
+# Changelog
+
+Semua perubahan penting pada proyek Nightlines dicatat di berkas ini.
+
+Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/) dan [Semantic Versioning](https://semver.org/).
+
+## [1.0.0] - 2026-12-02
+
+### Ditambahkan
+- Rilis publik perdana **Nightlines** sebagai bundel tunggal ES Module (`worker-single-file.js`, `< 1 MiB`) untuk Cloudflare Workers & Pages (`compatibility_date = "2026-11-26"`).
+- **Engine Multi-Protokol Inbound:** VLESS (WebSocket + XHTTP/SplitHTTP `stream-one` & `packet-up` dengan XMUX dan `downloadSettings` asimetris), VMess AEAD (`alterId=0`), Trojan (SHA-224), Private DoH (RFC 8484 + JSON dengan cache in-memory), dan Official Telegram Web Proxy.
+- **Primary Outbound Chain (Fail-Closed):** Dukungan eksklusif `SOCKS4/4a`, `SOCKS5/5h`, dan `HTTPS CONNECT` dengan proteksi anti-bocor (nol fallback Direct/ProxyIP/NAT64 saat chain aktif) serta importer konfigurasi Clash YAML, Sing-box JSON, Xray JSON, dan URI.
+- **Generator Langganan & Optimasi Gaming:** Ekspor URI, Base64, Xray JSON, Sing-box JSON, Clash/Mihomo YAML, profil ECH On/Off, split-routing direct bypass Mobile Legends (MLBB), dan WARP/AmneziaWG/WARP-on-WARP Workshop.
+- **Penyimpanan & Observabilitas:** Manajemen multi-pengguna berbasis Cloudflare KV terpisah (`nl:state:v2` + `nl:counters:v2`) dengan batching flush, opsi Durable Object SQLite (`NightlinesCoordinator`), serta binding opsional Native Rate Limiting (`[[ratelimits]]`) dan Workers Analytics Engine.
+- **Keamanan & Integritas Rilis:** Enkripsi `cfApi.token` at-rest (AES-256-GCM), proteksi CSRF/CSP/`SameSite=Strict`, Mode Stealth dengan `adminPath` kustom, XHTTP `packet-up` hardening, dan Self-Updater dengan pin kunci publik Ed25519 (fail-closed) + SHA-256.
+- **Perkakas & CI:** Installer mandiri (`nightlines-installer.js`), Network Lab offline (`Nightlines-Network-Lab.html`), CLI pemindai endpoint WARP & penandatangan rilis (`tools/`), serta pipeline GitHub Actions CI dengan size gate 1 MiB.

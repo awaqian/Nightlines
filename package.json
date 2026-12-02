@@ -1,0 +1,70 @@
+{
+  "name": "nightlines",
+  "version": "1.0.0",
+  "description": "Serverless multi-protocol proxy panel (VLESS WS/XHTTP, VMess AEAD, Trojan, Private DoH, Telegram Web Proxy) for Cloudflare Workers & Pages.",
+  "scripts": {
+    "build": "node scripts/build.mjs && node scripts/build-installer.mjs",
+    "build:pages": "node scripts/build.mjs --pages && node scripts/build-installer.mjs",
+    "build:installer": "node scripts/build-installer.mjs",
+    "build:lab": "node scripts/build-lab.mjs",
+    "types": "wrangler types",
+    "types:check": "wrangler types --check",
+    "dev": "node scripts/build.mjs && wrangler dev --local",
+    "deploy": "node scripts/build.mjs && wrangler deploy",
+    "deploy:central": "node scripts/build.mjs && wrangler deploy --config config/wrangler.central.toml",
+    "deploy:installer": "wrangler deploy --config config/wrangler.installer.toml",
+    "lint": "eslint .",
+    "test": "node tests/e2e/test.mjs",
+    "test:storage": "node tests/unit/test-storage.mjs",
+    "test:smoke": "node tests/e2e/test-smoke.mjs",
+    "test:regression": "node tests/e2e/regression.mjs",
+    "test:network": "node tests/unit/test-network.mjs",
+    "test:releases": "node tests/unit/test-releases.mjs",
+    "test:pages": "node tests/unit/test-pages.mjs && node tests/e2e/test-pages-runtime.mjs",
+    "test:vmess": "node tests/unit/test-vmess.mjs",
+    "test:chain": "node tests/unit/test-chain.mjs",
+    "test:fallback": "node tests/unit/test-fallback.mjs",
+    "test:compat": "node tests/unit/test-compat.mjs",
+    "test:hardening": "node tests/unit/test-hardening.mjs",
+    "test:gaming": "node tests/unit/test-gaming-doh.mjs",
+    "test:xhttp": "node tests/unit/test-xhttp-features.mjs",
+    "test:xhttp-hardening": "node tests/unit/test-xhttp-hardening.mjs",
+    "test:release": "node tests/unit/test-release-invariants.mjs",
+    "test:primary-chain": "node tests/unit/test-primary-chain.mjs",
+    "test:python": "python3 tools/verify-nightlines.py",
+    "test:installer": "node tests/e2e/test-installer.mjs",
+    "test:e2e": "npm run test:installer && npm test",
+    "test:all": "npm run test:storage && npm run test:network && npm run test:releases && npm run test:regression && npm run test:pages && npm run test:smoke && npm run test:vmess && npm run test:chain && npm run test:fallback && npm run test:compat && npm run test:hardening && npm run test:primary-chain && npm run test:gaming && npm run test:xhttp && npm run test:xhttp-hardening && npm run test:release && npm run test:python"
+  },
+  "devDependencies": {
+    "@babel/generator": "^7.29.12",
+    "@babel/parser": "^7.29.12",
+    "@babel/traverse": "^7.29.12",
+    "@babel/types": "^7.29.11",
+    "@noble/hashes": "^2.0.1",
+    "acorn": "^8.19.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "playwright": "^1.64.1",
+    "qrcode-generator": "^2.0.4",
+    "wrangler": "^4.169.1",
+    "ws": "^8.23.1"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "ws": "^8.23.1"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "private": true,
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/awaqian/Nightlines.git"
+  },
+  "homepage": "https://github.com/awaqian/Nightlines#readme",
+  "bugs": {
+    "url": "https://github.com/awaqian/Nightlines/issues"
+  }
+}
