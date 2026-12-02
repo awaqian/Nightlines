@@ -1,0 +1,22 @@
+# Mode 2 (Paling Simpel, 100% Free Tier): Direct Outbound Chain untuk Nightlines Worker
+# - Cloady mempublikasikan raw TCP port melalui alamat IPv6 (record AAAA bawaan *.cloady.io).
+# - Cloudflare Workers (cloudflare:sockets) mendukung outbound IPv6, sehingga klien IPv4
+#   tetap masuk lewat Cloudflare Edge lalu Worker meneruskan ke Cloady lewat IPv6.
+# - Untuk memakai file ini di Cloady, set CLOADY_COMPOSE_PATH=compose.direct-chain.yml
+#   atau ganti nama file ini menjadi docker-compose.yml sebelum upload.
+# - Tempel di Nightlines Panel -> Outbound Chain:
+#     socks5h://PROXY_USER:PROXY_PASS@<app-anda>.cloady.io:1080
+
+services:
+  egress:
+    image: gogost/gost:latest
+    restart: unless-stopped
+    ports:
+      - "1080:1080/tcp"
+    command:
+      - "-L"
+      - "socks5://${PROXY_USER}:${PROXY_PASS}@:1080?udp=false"
+    deploy:
+      resources:
+        limits:
+          memory: 96M

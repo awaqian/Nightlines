@@ -1,0 +1,22 @@
+# NIGHTLINE gitleaks config — triage 2026-12-02 (52 findings -> 8 after this + .gitleaksignore)
+# Use explicitly: gitleaks dir --config .gitleaks.toml
+#                  gitleaks protect --staged --config .gitleaks.toml
+# CRITICAL: [extend] useDefault = true is required. Without it a custom
+# config REPLACES all default rules and every scan reports 0 findings —
+# a false clean. (Caught by verification 2026-12-02: first version of this
+# file without [extend] returned 0 findings and protect exit 0 on a dummy.)
+[extend]
+useDefault = true
+
+# These paths are all gitignored build output / logs: nothing here can be
+# staged, so ignoring them costs the staged gate nothing. They are NOT
+# blanket secret ignores — a real secret in tracked source still fires.
+# Do NOT add src/, fixtures/, test files, or *.js bundles here.
+[allowlist]
+paths = [
+  '''\.arena/''',
+  '''\.wrangler/''',
+  '''^dist/''',
+  '''\.obf\.js$''',
+  '''\.log$''',
+]

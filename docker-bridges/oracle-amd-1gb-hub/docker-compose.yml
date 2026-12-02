@@ -1,0 +1,47 @@
+# Hub All-in-One untuk Oracle Cloud AMD Micro (1 GB RAM)
+# Hanya 2 container (sing-box + cloudflared) dengan network_mode: host agar hemat RAM & bebas overhead NAT UDP.
+
+services:
+  singbox:
+    image: ghcr.io/sagernet/sing-box:latest
+    container_name: nightlines-singbox
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      GOMEMLIMIT: "256MiB"
+      GOGC: "75"
+    volumes:
+      - ./config/singbox.json:/etc/sing-box/config.json:ro
+      - ./certs:/etc/sing-box/certs:ro
+    command:
+      - "run"
+      - "-c"
+      - "/etc/sing-box/config.json"
+    mem_limit: 320m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: nightlines-cloudflared
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - singbox
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN}"
+    command:
+      - "tunnel"
+      - "--no-autoupdate"
+      - "--protocol"
+      - "${CLOUDFLARED_PROTOCOL:-auto}"
+      - "run"
+    mem_limit: 160m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"

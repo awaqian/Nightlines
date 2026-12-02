@@ -4,6 +4,14 @@ Semua perubahan penting pada proyek Nightlines dicatat di berkas ini.
 
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/) dan [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-02
+
+### Ditambahkan
+- **Toggle Mode Panel (`Mode Standalone` vs `Mode +VPS (Cloady)`):** Pemilih mode outbound di panel admin (`src/ui/index.html`, `src/ui/app.js`) yang tersimpan persisten di KV/state melalui field `outboundDeployMode` (`default: 'standalone'`).
+  - **Mode Standalone:** Menyembunyikan form Cloady dan mengosongkan/menonaktifkan Outbound Chain sehingga trafik mengikuti rute standar `Direct -> ProxyIP -> NAT64`.
+  - **Mode +VPS (Cloady):** Menampilkan form cepat Cloady (host `cloady.io`, username, password), tombol **Test Koneksi Chain**, serta tautan ke panduan VPS di `README.md`, dengan jalur chain aktif secara eksklusif (*primary outbound fail-closed*, tanpa fallback Direct/ProxyIP/NAT64).
+- **Dokumentasi VPS & Cloady di `README.md`:** Menambahkan bagian **Mode Standalone vs Mode +VPS** dan panduan **Penggunaan di Server VPS (Step by Step)** mencakup deployment Worker, Cloady Bridge 3 mode (`docker-bridges/cloady-bridge/`), verifikasi rute (`x-nightlines-route` & `/api/routes`), alternatif Oracle AMD 1 GB Hub (`docker-bridges/oracle-amd-1gb-hub/`), troubleshooting, dan batas kuota Free Tier Cloudflare + Cloady, serta menyertakan `npm run types` pada langkah uji lokal.
+
 ## [1.0.0] - 2026-12-02
 
 ### Ditambahkan

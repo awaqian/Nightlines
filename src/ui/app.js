@@ -1079,6 +1079,7 @@
         nat64Prefixes: ['2a02:898:146:64::', '2602:fc59:b0:64::', '2602:fc59:11:64::'],
         chainProxy: '',
         chainMode: 'primary',
+        outboundDeployMode: 'standalone',
         enableTgProxy: true,
         tgProxySecret: '9f8e7d6c5b4a39281726354455667788',
         tgProxyDomain: '',
@@ -2000,7 +2001,9 @@
     $('s-nat64-on').checked = Boolean(s.enableNAT64);
     $('s-nat64').value = linesToText(s.nat64Prefixes);
     $('s-chain').value = s.chainProxy || '';
-    syncChainModeUI();
+    hydrateCloadyFields(s.chainProxy || '');
+    var deployMode = (s.outboundDeployMode === 'vps' || (!s.outboundDeployMode && String(s.chainProxy || '').trim())) ? 'vps' : 'standalone';
+    setOutboundDeployMode(deployMode);
     renderRouteTelemetryUI(STATE.routeTelemetry);
 
     if ($('s-tgproxy')) $('s-tgproxy').checked = s.enableTgProxy !== false;
@@ -2083,8 +2086,15 @@
       proxyIPs: textToLines($('s-proxyips').value),
       enableNAT64: $('s-nat64-on').checked,
       nat64Prefixes: textToLines($('s-nat64').value),
-      chainProxy: $('s-chain').value.trim(),
+      chainProxy: (function () {
+        if (_outboundDeployMode === 'standalone') return '';
+        if (!$('s-chain').value.trim() && $('s-cloady-host') && $('s-cloady-host').value.trim()) {
+          syncCloadyFieldsToChain();
+        }
+        return $('s-chain').value.trim();
+      })(),
       chainMode: 'primary',
+      outboundDeployMode: _outboundDeployMode,
 
       enableTgProxy: $('s-tgproxy') ? $('s-tgproxy').checked : true,
       tgProxySecret: $('s-tgsecret') ? $('s-tgsecret').value.trim() : '',
@@ -2379,19 +2389,91 @@
     }
   };
 
+  var _outboundDeployMode = 'standalone';
+
+  function buildCloadyChainUri(hostRaw, userRaw, passRaw) {
+    var raw = String(hostRaw || '').trim().replace(/^socks5h?:\/\//i, '').replace(/\/.*$/, '');
+    if (!raw) return '';
+    var hostPort = raw;
+    if (raw.charAt(0) === '[') {
+      if (!/^\[[^\]]+\]:\d+$/.test(raw)) hostPort = raw.replace(/\]$/, '') + ']:1080';
+    } else if ((raw.match(/:/g) || []).length >= 2) {
+      hostPort = '[' + raw + ']:1080';
+    } else if (!/:\d+$/.test(raw)) {
+      hostPort = raw + ':1080';
+    }
+    var u = String(userRaw || '').trim();
+    var p = String(passRaw || '');
+    var creds = (u || p) ? (encodeURIComponent(u) + ':' + encodeURIComponent(p) + '@') : '';
+    return 'socks5h://' + creds + hostPort;
+  }
+
+  function parseCloadyFieldsFromUri(uri) {
+    var m = String(uri || '').trim().match(/^socks5h?:\/\/(?:([^:@\/?#]*)(?::([^@\/?#]*))?@)?(\[[^\]]+\]|[^:\/?#]+)(?::(\d+))?/i);
+    if (!m) return { host: '', user: '', pass: '' };
+    var user = '';
+    var pass = '';
+    try { user = m[1] ? decodeURIComponent(m[1]) : ''; } catch (e) { user = m[1] || ''; }
+    try { pass = m[2] ? decodeURIComponent(m[2]) : ''; } catch (e) { pass = m[2] || ''; }
+    return {
+      host: m[3] + (m[4] ? (':' + m[4]) : ':1080'),
+      user: user,
+      pass: pass
+    };
+  }
+
+  function hydrateCloadyFields(uri) {
+    var parsed = parseCloadyFieldsFromUri(uri);
+    if ($('s-cloady-host')) $('s-cloady-host').value = parsed.host;
+    if ($('s-cloady-user')) $('s-cloady-user').value = parsed.user;
+    if ($('s-cloady-pass')) $('s-cloady-pass').value = parsed.pass;
+  }
+
+  function syncCloadyFieldsToChain() {
+    if (!$('s-cloady-host') || !$('s-chain')) return;
+    var uri = buildCloadyChainUri(
+      $('s-cloady-host').value,
+      $('s-cloady-user') ? $('s-cloady-user').value : '',
+      $('s-cloady-pass') ? $('s-cloady-pass').value : ''
+    );
+    $('s-chain').value = uri;
+    syncChainModeUI();
+  }
+
+  function setOutboundDeployMode(mode) {
+    _outboundDeployMode = mode === 'vps' ? 'vps' : 'standalone';
+    var isVps = _outboundDeployMode === 'vps';
+    if ($('mode-btn-standalone')) {
+      $('mode-btn-standalone').classList.toggle('active', !isVps);
+      $('mode-btn-standalone').setAttribute('aria-pressed', isVps ? 'false' : 'true');
+    }
+    if ($('mode-btn-vps')) {
+      $('mode-btn-vps').classList.toggle('active', isVps);
+      $('mode-btn-vps').setAttribute('aria-pressed', isVps ? 'true' : 'false');
+    }
+    if ($('vps-cloady-panel')) {
+      $('vps-cloady-panel').hidden = !isVps;
+    }
+    syncChainModeUI();
+  }
+
   function syncChainModeUI() {
     var badge = $('chain-mode-badge');
     var gBadge = $('chain-gaming-badge');
-    var chainVal = $('s-chain') ? $('s-chain').value.trim() : '';
+    var isVps = _outboundDeployMode === 'vps';
+    var chainVal = ($('s-chain') && isVps) ? $('s-chain').value.trim() : '';
     var gamingOn = Boolean($('s-gaming-preset') && $('s-gaming-preset').checked);
     var isSocks = /^(socks4a?|socks5h?|socks):\/\//i.test(chainVal) || (chainVal && !chainVal.includes('://') && !chainVal.startsWith('{'));
     if (badge) {
-      if (chainVal) {
+      if (!isVps) {
+        badge.className = 'badge';
+        badge.textContent = 'STANDALONE · Direct -> ProxyIP -> NAT64 (Chain Nonaktif)';
+      } else if (chainVal) {
         badge.className = 'badge ok';
-        badge.textContent = 'UTAMA · ANTI-BOCOR (Chain Only — Tanpa Fallback Direct)';
+        badge.textContent = 'MODE +VPS · UTAMA · ANTI-BOCOR (Chain Only — Tanpa Fallback Direct)';
       } else {
         badge.className = 'badge';
-        badge.textContent = 'CHAIN KOSONG (Direct -> ProxyIP -> NAT64)';
+        badge.textContent = 'MODE +VPS · Isi Host Cloady atau Chain URI';
       }
     }
     if (gBadge) {
@@ -2416,6 +2498,21 @@
     el.textContent = summary;
   }
 
+  if ($('mode-btn-standalone')) {
+    $('mode-btn-standalone').onclick = function () { setOutboundDeployMode('standalone'); };
+  }
+  if ($('mode-btn-vps')) {
+    $('mode-btn-vps').onclick = function () {
+      setOutboundDeployMode('vps');
+      if ($('s-cloady-host') && $('s-cloady-host').value.trim() && $('s-chain') && !$('s-chain').value.trim()) {
+        syncCloadyFieldsToChain();
+      }
+    };
+  }
+  ['s-cloady-host', 's-cloady-user', 's-cloady-pass'].forEach(function (fid) {
+    if ($(fid)) $(fid).addEventListener('input', syncCloadyFieldsToChain);
+  });
+
   if ($('s-chain')) {
     $('s-chain').addEventListener('input', syncChainModeUI);
   }
@@ -2423,21 +2520,38 @@
     $('s-gaming-preset').addEventListener('change', syncChainModeUI);
   }
 
-  $('btn-test-chain').onclick = async function () {
+  async function runChainConnectivityTest(resultEl) {
+    if ($('s-cloady-host') && $('s-cloady-host').value.trim() && $('s-chain') && !$('s-chain').value.trim()) {
+      syncCloadyFieldsToChain();
+    }
     var target = $('s-chain').value.trim();
-    if (!target) { showToast('URL atau config proksi berantai kosong', 'Enter chain proxy URL or config'); return; }
+    if (!target) {
+      if (resultEl) resultEl.textContent = 'ERR · Host Cloady / Chain kosong';
+      showToast('URL atau config proksi berantai kosong', 'Enter chain proxy URL or config');
+      return;
+    }
+    if (resultEl) resultEl.textContent = '...';
     try {
       var r = await api('/api/test-proxyip', 'POST', { target: target, kind: 'chain' });
       if (r.ok) {
         var detail = (r.target ? r.target + ' · ' : '') + r.latencyMs + 'ms';
+        if (resultEl) resultEl.textContent = 'OK · ' + detail;
         showToast('Koneksi outbound berantai dari Worker berhasil (' + detail + '); uji juga koneksi klien', 'Chain OK (' + detail + ')');
       } else {
+        if (resultEl) resultEl.textContent = 'ERR · ' + r.error;
         showToast('Gagal: ' + r.error, 'Failed: ' + r.error);
       }
     } catch (e) {
+      if (resultEl) resultEl.textContent = 'ERR · ' + e.message;
       showToast(e.message, e.message);
     }
-  };
+  }
+
+  if ($('btn-test-cloady-chain')) {
+    $('btn-test-cloady-chain').onclick = function () { runChainConnectivityTest($('cloady-test-res')); };
+  }
+
+  $('btn-test-chain').onclick = function () { runChainConnectivityTest($('cloady-test-res')); };
 
   var _parsedChainCandidate = null;
   var CHAIN_EXAMPLE_CLASH =
@@ -2523,6 +2637,8 @@
     $('btn-apply-chain').onclick = function () {
       if (!_parsedChainCandidate) return;
       $('s-chain').value = _parsedChainCandidate;
+      hydrateCloadyFields(_parsedChainCandidate);
+      setOutboundDeployMode('vps');
       showToast('Config outbound diterapkan ke kolom Outbound — klik TEST atau Simpan Pengaturan', 'Applied to Outbound field — click TEST or Save Settings');
     };
   }

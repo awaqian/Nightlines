@@ -1,0 +1,10 @@
+# Fingerprints of confirmed false positives — triage 2026-12-02, adapted to
+# Nightlines paths (tests moved under tests/e2e/ and tests/unit/).
+# test-installer.mjs:48 — placeholder-pattern token used to fill a form in a Playwright test (sequential digits, never a live token).
+# test-compat.mjs:108 — sequential hex test vector ('0123456789abcdef...' repeated).
+# Everything else is intentionally NOT ignored: src/ui/app.js demo seeds,
+# worker-single-file.js bundle blobs, and tests/fixtures/revised/export-snapshots.json
+# are escalated to the user instead of hidden. If a line moves, its finding
+# comes back — that is by design (fail-visible, not fail-silent).
+tests/e2e/test-installer.mjs:github-pat:48
+tests/unit/test-compat.mjs:generic-api-key:108

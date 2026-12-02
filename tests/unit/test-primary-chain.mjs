@@ -340,4 +340,35 @@ console.log('PASS [4/5] Primary chain transient retry (1x) + strict zero-leak fa
   assert(clashYaml.includes('AND,((NETWORK,UDP),(DST-PORT,5000-5221)),DIRECT'), 'Clash must include MLBB UDP port bypass with SOCKS chain');
 }
 console.log('PASS [5/5] SOCKS + Gaming MLBB compatibility verified across Worker timeouts & Xray/Sing-box/Clash subscriptions');
-console.log('\nALL 5/5 PRIMARY CHAIN + SOCKS/HTTPS + MLBB GAMING TESTS PASSED!');
+
+// =========================================================================
+// [6/6] Outbound Deploy Mode (Standalone vs +VPS Cloady)
+// =========================================================================
+{
+  assert.equal(DEFAULT_SETTINGS.outboundDeployMode, 'standalone', 'Default outboundDeployMode must be standalone');
+
+  const vpsState = sanitizeSettings({
+    outboundDeployMode: 'vps',
+    chainProxy: 'socks5h://nl_user:nl_pass@demo.cloady.io:1080',
+  });
+  assert.equal(vpsState.outboundDeployMode, 'vps');
+  assert.equal(vpsState.chainProxy, 'socks5h://nl_user:nl_pass@demo.cloady.io:1080');
+  assert.equal(vpsState.chainMode, 'primary');
+  const vpsPlan = buildOutboundRoutePlan({ settings: vpsState });
+  assert.equal(vpsPlan.mode, 'primary');
+  assert.equal(vpsPlan.antiLeak, true);
+  assert.deepEqual(vpsPlan.steps.map((s) => s.type), ['chain']);
+
+  const standaloneReset = sanitizeSettings({ outboundDeployMode: 'standalone' }, vpsState);
+  assert.equal(standaloneReset.outboundDeployMode, 'standalone');
+  assert.equal(standaloneReset.chainProxy, '');
+  const standalonePlan = buildOutboundRoutePlan({ settings: standaloneReset });
+  assert.equal(standalonePlan.mode, 'direct');
+  assert.equal(standalonePlan.hasChain, false);
+  assert(!standalonePlan.steps.some((s) => s.type === 'chain'), 'Standalone must never route via chain');
+
+  const inferredVps = sanitizeSettings({ chainProxy: 'socks5h://nl_user:nl_pass@demo.cloady.io:1080' });
+  assert.equal(inferredVps.outboundDeployMode, 'vps');
+}
+console.log('PASS [6/6] Outbound deploy mode (Standalone vs +VPS Cloady) state & fail-closed routing verified');
+console.log('\nALL 6/6 PRIMARY CHAIN + SOCKS/HTTPS + MLBB GAMING + DEPLOY MODE TESTS PASSED!');

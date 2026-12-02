@@ -1,4 +1,4 @@
-# Nightlines v1.0.0
+# Nightlines v1.1.0
 
 Panel proxy multi-protokol serverless (VLESS WebSocket/XHTTP, VMess AEAD, Trojan, Private DoH, dan Telegram Web Proxy) untuk Cloudflare Workers & Pages. Gratis, sumber terbuka, dan dibundel menjadi satu file ES Module di bawah 1 MiB.
 
@@ -57,6 +57,157 @@ npx wrangler deploy
 
 > Jangan simpan API token, kata sandi admin, atau kunci privat di `wrangler.toml` maupun Git. Gunakan `wrangler secret put` untuk variabel rahasia.
 
+## Mode Standalone vs Mode +VPS
+
+Nightlines v1.0.0 mendukung dua mode operasi outbound yang dapat diganti langsung dari panel admin (`/panel` → kartu **Outbound: ProxyIP, NAT64 & Chain**):
+
+| Aspek | Mode Standalone (Default) | Mode +VPS (Cloady / VPS) |
+| --- | --- | --- |
+| **Status Outbound Chain** | Kosong / nonaktif | Aktif (`socks5h://`, `socks5://`, `socks4a://`, `socks4://`, atau `https://`) |
+| **Urutan Rute Worker** | `Direct -> ProxyIP -> NAT64` | **Chain Only (Fail-Closed)** — 100% lewat chain, **0 fallback** ke Direct/ProxyIP/NAT64 |
+| **Header `x-nightlines-route`** | `direct`, `proxyip`, atau `nat64` | `chain` (atau `none` bila chain gagal) |
+| **Kebutuhan Server Tambahan** | Tidak ada (100% Cloudflare Workers) | Perlu container Cloady Bridge atau VPS (misalnya Oracle AMD 1 GB) |
+| **Kapan Dipakai** | Setup cepat tanpa biaya/server luar, atau saat ProxyIP masih lancar | Saat ProxyIP publik padat/terblokir, butuh IP keluar bersih dari VPS/Cloady, atau koneksi zero-port Tunnel |
+
+- Di **Mode Standalone**, form konfigurasi Cloady disembunyikan agar panel tetap ringkas dan Outbound Chain dikosongkan otomatis saat disimpan.
+- Di **Mode +VPS (Cloady)**, panel menampilkan form **Host Cloady** (`<app-anda>.cloady.io:1080`), **Username**, **Password**, tombol **Test Koneksi Chain**, serta importer Clash YAML / Sing-box JSON / Xray JSON / URI.
+
+## Penggunaan di Server VPS (Step by Step)
+
+Panduan ini menjelaskan cara menghubungkan Nightlines Worker ke server pendamping (**Cloady.io** atau **VPS Ubuntu/Oracle Cloud**) dari nol untuk pemula.
+
+### Prasyarat
+
+- Akun **Cloudflare** (Free Plan sudah cukup).
+- Akun **Cloady.io** (Free Tier) **atau** VPS Linux (**Ubuntu 22.04 / 24.04**) dengan **Docker** dan **Docker Compose** (`docker compose`).
+- Domain sendiri *(opsional — hanya diperlukan untuk Custom Domain / Mode Hybrid Sing-box di balik Cloudflare CDN)*.
+- **Node.js >= 22** di komputer lokal bila memakai Wrangler CLI.
+
+### Langkah 1 — Deploy Worker Standalone & Verifikasi `/panel`
+
+Mulai dengan memastikan Worker Nightlines berjalan normal dalam **Mode Standalone** terlebih dahulu:
+
+```bash
+git clone https://github.com/awaqian/Nightlines.git
+cd Nightlines
+npm ci
+npm run build
+npx wrangler login
+npx wrangler kv namespace create KV
+```
+
+Salin `id` namespace KV hasil perintah di atas ke `wrangler.toml`, lalu deploy dan uji kesehatan Worker:
+
+```bash
+npx wrangler deploy
+curl -fsS https://<worker>.<subdomain>.workers.dev/health
+```
+
+*(Jika tidak memakai CLI, Anda juga dapat menempel isi `worker-single-file.js` langsung lewat Cloudflare Dashboard sesuai [Opsi 1](#opsi-1-cloudflare-dashboard-single-file-paste).)*
+
+Buka `https://<worker>.<subdomain>.workers.dev/panel`, buat kata sandi admin pertama, masuk ke panel, dan pastikan mode awal berada di **Mode Standalone**.
+
+### Langkah 2 — Deploy Cloady Bridge (`docker-bridges/cloady-bridge/`)
+
+Paket Docker siap pakai tersedia di [`docker-bridges/cloady-bridge/`](docker-bridges/cloady-bridge/README.md). Saat membuat app di Cloady, pilih region **`jpn1` (Japan)** atau **`ind1` (India)** untuk latensi terendah dari Indonesia/SEA.
+
+Siapkan variabel environment berikut (lihat [`docker-bridges/cloady-bridge/.env.example`](docker-bridges/cloady-bridge/.env.example)):
+
+```bash
+PROXY_USER=nl_bridge_user
+PROXY_PASS=GANTI_DENGAN_PASSWORD_ACAK_YANG_KUAT
+# Wajib diisi hanya untuk Mode 1 (Zero-Port Tunnel):
+CLOUDFLARE_TUNNEL_TOKEN=GANTI_DENGAN_TOKEN_CLOUDFLARE_TUNNEL
+CLOUDFLARED_PROTOCOL=auto
+```
+
+Pilih salah satu dari 3 mode Cloady berikut:
+
+1. **Mode 2 — Direct Chain IPv6 (`compose.direct-chain.yml`, Paling Simpel & 100% Free Tier):**
+   - Tidak memerlukan Zero Trust / Workers VPC. Cloady mempublikasikan port `1080/tcp` lewat record IPv6 (`AAAA` pada `*.cloady.io`) dan Cloudflare Workers (`cloudflare:sockets`) mendukung koneksi keluar IPv6.
+   - Di dashboard Cloady, set `CLOADY_COMPOSE_PATH=compose.direct-chain.yml` (atau salin menjadi `docker-compose.yml` sebelum upload):
+     ```bash
+     cd docker-bridges/cloady-bridge
+     cp compose.direct-chain.yml docker-compose.yml
+     ```
+   - Isi `PROXY_USER` dan `PROXY_PASS` di **Cloady → Settings → Environment**, lalu klik **Deploy**.
+2. **Mode 1 — Zero-Port Tunnel / Workers VPC (`docker-compose.yml`, Rekomendasi Keamanan):**
+   - Menjalankan `gogost/gost` pada port internal `egress:1080` (`expose` internal saja, **0 port publik**) dan `cloudflare/cloudflared`.
+   - Buat Tunnel di **Cloudflare Zero Trust → Networks → Tunnels**, salin tokennya ke `CLOUDFLARE_TUNNEL_TOKEN`, isi `PROXY_USER` dan `PROXY_PASS`, lalu **Deploy** folder `docker-bridges/cloady-bridge/`.
+   - Buat **Workers VPC Service** di Cloudflare yang mengarah ke tunnel tersebut pada target internal `egress:1080`.
+3. **Mode 3 — Hybrid Sing-box (`compose.hybrid-singbox.yml`, Opsional):**
+   - Menjalankan `ghcr.io/sagernet/sing-box:latest` pada port `8080` (VLESS WebSocket path `/nl-ws-edge`) dan `443/udp` (IPv6).
+   - Sebelum deploy, edit [`docker-bridges/cloady-bridge/sing-box/config.json`](docker-bridges/cloady-bridge/sing-box/config.json) dan ganti `REPLACE_WITH_YOUR_UUID` dengan UUID Anda, lalu pasangkan Custom Domain Proxied (Orange Cloud) di Cloudflare ke port `8080`.
+
+### Langkah 3 — Sambungkan ke Panel Nightlines
+
+1. Buka panel admin `https://<worker>.<subdomain>.workers.dev/panel`.
+2. Masuk ke bagian **Outbound: ProxyIP, NAT64 & Chain**, lalu klik tombol **Mode +VPS (Cloady)**.
+3. Isi kolom Cloady yang muncul:
+   - **Host Cloady:** `<nama-app-anda>.cloady.io:1080` (atau `[IPv6-Cloady]:1080`)
+   - **Username:** nilai `PROXY_USER`
+   - **Password:** nilai `PROXY_PASS`
+   - *(Atau tempel URI lengkap `socks5h://PROXY_USER:PROXY_PASS@<nama-app-anda>.cloady.io:1080` di kolom Outbound Chain, atau impor JSON/YAML lewat panel Impor Config.)*
+4. Klik **Test Koneksi Chain** untuk memverifikasi konektivitas dari Cloudflare Worker ke Cloady (`Chain OK`).
+5. Klik **Simpan Pengaturan** agar konfigurasi tersimpan ke Cloudflare KV. Saat **Mode +VPS (Cloady)** aktif dan Chain terisi, seluruh trafik Worker berjalan **fail-closed** (`Chain Only`) tanpa fallback ke `Direct`, `ProxyIP`, maupun `NAT64`.
+
+### Langkah 4 — Verifikasi Rute (`x-nightlines-route` & `/api/routes`)
+
+1. Di panel admin, perhatikan kotak telemetri di bawah Outbound Chain (`x-nightlines-route: direct ... · chain ... · proxyip ... · nat64 ...`). Setelah ada trafik klien, nilai `chain` akan bertambah dan status terakhir menampilkan `chain [primary]`.
+2. Anda juga dapat memverifikasi lewat terminal menggunakan cookie sesi admin yang aktif:
+
+```bash
+# Login dan simpan cookie sesi admin ke /tmp/nl-cookies.txt
+curl -fsS -c /tmp/nl-cookies.txt -H "Content-Type: application/json" \
+  -d '{"password":"PASSWORD_ADMIN_ANDA"}' \
+  https://<worker>.<subdomain>.workers.dev/api/login
+
+# Periksa rencana rute aktif (Mode +VPS harus menampilkan chainMode: "primary" dan order: ["chain"])
+curl -fsS -b /tmp/nl-cookies.txt \
+  https://<worker>.<subdomain>.workers.dev/api/routes
+
+# Bersihkan file cookie sementara
+rm -f /tmp/nl-cookies.txt
+```
+
+Header respons HTTP/tunnel yang melewati jalur chain juga menyertakan `x-nightlines-route: chain` dan `x-nightlines-chain-mode: primary`.
+
+### Langkah 5 — Alternatif Oracle Cloud AMD 1 GB Hub (`docker-bridges/oracle-amd-1gb-hub/`)
+
+Jika Anda memakai VPS **Oracle Cloud `VM.Standard.E2.1.Micro` (1 GB RAM, Ubuntu 22.04/24.04)** sebagai alternatif Cloady:
+
+1. Di **Oracle Cloud Console → Networking → Virtual Cloud Networks → Security Lists**, tambahkan **Ingress Rules**:
+   - Source `0.0.0.0/0`, Protocol **TCP**, Destination Port **443**
+   - Source `0.0.0.0/0`, Protocol **UDP**, Destination Port **443**
+2. Salin folder `docker-bridges/oracle-amd-1gb-hub/` ke server (misalnya `/opt/nightlines-hub`), lalu jalankan skrip setup:
+
+```bash
+cd /opt/nightlines-hub
+sudo bash setup.sh
+```
+
+Script `setup.sh` akan otomatis menyiapkan swap 1 GB, mengaktifkan TCP BBR dan buffer UDP 4 MB, menginstal Docker + Compose jika belum ada, membuka port `443/tcp` dan `443/udp` di `ufw`/`iptables`, serta menjalankan `sing-box` (SOCKS5 lokal `127.0.0.1:1080`, VLESS + REALITY `443/tcp`, Hysteria2 `443/udp`) + `cloudflared` (bila `CLOUDFLARE_TUNNEL_TOKEN` diisi). Setelah selesai, cek container dan penggunaan RAM:
+
+```bash
+free -m && docker stats --no-stream
+```
+
+### Langkah 6 — Troubleshooting Umum & Batas Kuota Free Tier
+
+**Troubleshooting Umum:**
+
+- **Test Koneksi Chain gagal / timeout:** pastikan `PROXY_USER` dan `PROXY_PASS` di panel sama persis dengan environment Cloady, pastikan `CLOADY_COMPOSE_PATH=compose.direct-chain.yml` sudah aktif untuk Mode 2, dan pastikan aplikasi Cloady tidak sedang dalam status *paused*.
+- **Error protokol ditolak saat simpan:** Outbound Chain Worker hanya menerima `socks4://`, `socks4a://`, `socks5://`, `socks5h://`, dan `https://`. Protokol seperti `vless://`, `vmess://`, `trojan://`, `ss://`, atau `http://` polos sengaja ditolak demi keamanan dan kompatibilitas Workers.
+- **Oracle Cloud port 443 tidak bisa diakses:** pastikan Ingress Rule TCP `443` dan UDP `443` sudah dibuka di VCN Security List Oracle Console dan jalankan `sudo iptables -L INPUT -n --line-numbers` untuk memastikan aturan `ACCEPT` port 443 berada di atas aturan `REJECT` bawaan Oracle.
+- **Ping game Mobile Legends (MLBB) tinggi:** Worker Cloudflare hanya mendukung egress TCP (`cloudflare:sockets`). Aktifkan **Preset Gaming MLBB** dan **Direct Bypass MLBB** di panel (atau gunakan WARP/AmneziaWG) agar trafik UDP in-game MLBB keluar langsung tanpa melewati Worker maupun kuota Cloady.
+
+**Batas Kuota Free Tier (Perhatian Operasional):**
+
+| Layanan | Batas Kuota Free Tier | Catatan Praktis |
+| --- | --- | --- |
+| **Cloady.io Free Tier** | **0.5 vCPU**, **1 GB RAM**, **5 GB SSD**, **360 GB-jam RAM/bln**, **4 CPU-jam/bln**, **10 GB trafik/bln**, **idle pause 7 hari** tanpa trafik | Untuk aktif 24/7, rata-rata RAM harus `< 490 MB` (`gost` + `cloudflared` hanya ~50–75 MB). Jangan alirkan unduhan besar / video 4K harian lewat Cloady agar kuota 10 GB/bln tidak habis, dan lakukan pemakaian/uji berkala agar tidak terkena *idle pause* 7 hari. |
+| **Cloudflare Workers Free** | **100.000 request/hari**, **10 ms CPU/request**, **100.000 KV reads/hari**, **1.000 KV writes/hari**, bundel **< 1 MiB** (`1.048.576` B), egress **TCP-only** | Nightlines melakukan batching flush counter KV tiap 10 menit dan caching `cacheTtl: 600s` agar aman di batas 1.000 KV writes/hari. Egress Worker hanya TCP (`cloudflare:sockets`); UDP game dialirkan via direct bypass atau WARP/Hysteria2 di VPS. |
+
 ## Batasan Teknis / Runtime Limitations
 
 - **Batas 1 MiB Cloudflare Workers Free Plan:** `worker-single-file.js` dijaga di bawah `1,048,576` byte dan diverifikasi otomatis oleh build serta CI. Jika melakukan obfuscation tambahan, biarkan `stringArray` dan `controlFlowFlattening` tetap `false` agar ukuran dan batas CPU 10 ms tidak terlampaui.
@@ -73,6 +224,7 @@ npm run build
 
 # Validasi sintaks & tipe Wrangler
 node --check worker-single-file.js
+npm run types
 npm run types:check
 
 # Jalankan seluruh test suite

@@ -1,22 +1,22 @@
 export const INSTALLED_CHANGES = {
-  version: '1.0.0',
-  edition: '1.0.0',
+  version: '1.1.0',
+  edition: '1.1.0',
   items: [
     {
-      id: 'Rilis publik perdana Nightlines v1.0.0 sebagai bundel tunggal ES Module (< 1 MiB) untuk Cloudflare Workers & Pages dengan kompatibilitas runtime 2026-11-26.',
-      en: 'Initial public release of Nightlines v1.0.0 as a single ES Module bundle (< 1 MiB) for Cloudflare Workers & Pages on the 2026-11-26 runtime.',
+      id: 'Toggle Mode Panel: Mode Standalone vs Mode +VPS (Cloady) di panel admin, tersimpan persisten (outboundDeployMode, default Standalone).',
+      en: 'Panel mode toggle: Standalone Mode vs +VPS Mode (Cloady) in the admin panel, persisted (outboundDeployMode, default Standalone).',
     },
     {
-      id: 'Dukungan inbound VLESS (WebSocket + XHTTP stream-one/packet-up + XMUX), VMess AEAD (alterId=0), Trojan (SHA-224), Private DoH (RFC 8484 + JSON), dan Official Telegram Web Proxy.',
-      en: 'Multi-protocol inbound support for VLESS (WebSocket + XHTTP stream-one/packet-up + XMUX), VMess AEAD (alterId=0), Trojan (SHA-224), Private DoH (RFC 8484 + JSON), and Official Telegram Web Proxy.',
+      id: 'Mode +VPS: form cepat Cloady (host cloady.io, username, password) + tombol Test Koneksi Chain; chain aktif sebagai primary outbound fail-closed tanpa fallback Direct/ProxyIP/NAT64.',
+      en: '+VPS Mode: quick Cloady form (cloady.io host, username, password) + Test Chain Connection button; the chain runs as fail-closed primary outbound with no Direct/ProxyIP/NAT64 fallback.',
     },
     {
-      id: 'Primary Outbound Chain fail-closed anti-bocor (SOCKS4/4a, SOCKS5/5h, HTTPS CONNECT) dengan impor Clash YAML, Sing-box JSON, Xray JSON, dan URI.',
-      en: 'Fail-closed anti-leak Primary Outbound Chain (SOCKS4/4a, SOCKS5/5h, HTTPS CONNECT) with Clash YAML, Sing-box JSON, Xray JSON, and URI import.',
+      id: 'Mode Standalone: form Cloady disembunyikan dan Outbound Chain dikosongkan otomatis; trafik memakai rute standar Direct -> ProxyIP -> NAT64.',
+      en: 'Standalone Mode: the Cloady form is hidden and the Outbound Chain is cleared automatically; traffic follows the standard Direct -> ProxyIP -> NAT64 route.',
     },
     {
-      id: 'Enkripsi cfApi.token at-rest (AES-256-GCM), proteksi CSRF/CSP/SameSite=Strict, Mode Stealth dengan adminPath kustom, dan Self-Updater ber-pin kunci publik Ed25519 (fail-closed).',
-      en: 'At-rest AES-256-GCM encryption for cfApi.token, CSRF/CSP/SameSite=Strict hardening, Stealth Mode with custom adminPath, and Ed25519-pinned fail-closed Self-Updater.',
+      id: 'Panduan VPS step-by-step di README.md (Mode Standalone vs Mode +VPS, Cloady Bridge 3 mode, alternatif Oracle AMD 1 GB) + paket docker-bridges/.',
+      en: 'Step-by-step VPS guide in README.md (Standalone vs +VPS Mode, 3-mode Cloady Bridge, Oracle AMD 1 GB alternative) plus the docker-bridges/ package.',
     },
   ],
 };

@@ -1,5 +1,5 @@
 /**
- * NIGHTLINES v1.0.0 — Cloudflare Worker & Pages Entrypoint (Free-Tier 10ms CPU optimized).
+ * NIGHTLINES v1.1.0 — Cloudflare Worker & Pages Entrypoint (Free-Tier 10ms CPU optimized).
  */
 
 export { NightlinesCoordinator } from './coordinator.js';
@@ -761,6 +761,7 @@ async function handleApi(request, url, env, runtime) {
     if (patch.__parseError) return json({ ok: false, error: patch.__parseError }, 400);
 
     if(Array.isArray(patch.cleanIPs)&&patch.cleanIPs.length>4096)return json({ok:false,error:'Daftar tersimpan maksimal 4096 entri; pemindaian berkelanjutan tidak dibatasi.'},400);
+    if(patch.outboundDeployMode==='standalone'){patch.chainProxy='';}
     if(typeof patch.chainProxy==='string'&&isBareProxyIP(patch.chainProxy)){patch.proxyIPs=[patch.chainProxy.trim().replace(/^\[|\]$/g,'')];patch.chainProxy='';}
     if(patch.chainProxy!==undefined){try{const parsedChain=parseChainProxy(patch.chainProxy);if(parsedChain){assertChainRuntimeSupported(parsedChain);if(parsedChain.canonicalUri)patch.chainProxy=parsedChain.canonicalUri;}}catch(e){return json({ok:false,error:e.message},400);}}
     const nextWsPath = typeof patch.wsPath === 'string'

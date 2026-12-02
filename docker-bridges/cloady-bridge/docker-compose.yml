@@ -1,0 +1,36 @@
+# Mode 1 (Rekomendasi Utama): Zero-Port Bridge Cloudflare Workers VPC + Cloady
+# - 0 port publik terbuka di Cloady (tahan active probing).
+# - Total RAM aktual ~50-75 MB (aman jauh di bawah batas 360 GB-jam/bln Free Tier Cloady).
+# - Di Cloudflare Zero Trust / Workers VPC, arahkan target tunnel ke: egress:1080
+
+services:
+  egress:
+    image: gogost/gost:latest
+    restart: unless-stopped
+    expose:
+      - "1080"
+    command:
+      - "-L"
+      - "socks5://${PROXY_USER}:${PROXY_PASS}@:1080?udp=false"
+    deploy:
+      resources:
+        limits:
+          memory: 96M
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on:
+      - egress
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    command:
+      - "tunnel"
+      - "--no-autoupdate"
+      - "--protocol"
+      - "${CLOUDFLARED_PROTOCOL:-auto}"
+      - "run"
+    deploy:
+      resources:
+        limits:
+          memory: 128M

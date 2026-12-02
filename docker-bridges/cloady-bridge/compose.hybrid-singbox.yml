@@ -1,0 +1,22 @@
+# Mode 3 (Opsional Hybrid Sing-box): VLESS WS di balik Cloudflare CDN + Hysteria2 (IPv6 UDP)
+# - Port 8080: Web endpoint Cloady (pasang Custom Domain di Cloudflare Proxied / Orange Cloud).
+# - Port 443/udp: Raw UDP lewat IPv6 Cloady untuk Hysteria2 (bagi klien yang memiliki IPv6).
+# - Edit sing-box/config.json sebelum deploy untuk mengganti UUID, password, dan path.
+
+services:
+  singbox:
+    image: ghcr.io/sagernet/sing-box:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      - "443:443/udp"
+    volumes:
+      - ./sing-box/config.json:/etc/sing-box/config.json:ro
+    command:
+      - "run"
+      - "-c"
+      - "/etc/sing-box/config.json"
+    deploy:
+      resources:
+        limits:
+          memory: 128M

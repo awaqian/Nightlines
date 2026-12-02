@@ -1171,21 +1171,55 @@
 <textarea id="s-nat64" style="min-height:56px;margin-top:6px"></textarea>
 </div>
 <div class="mt-auto">
+<div class="chain-mode-head" style="margin-bottom:8px">
+<span class="fld-label" style="margin:0">
+<span class="fa">Mode Operasi Outbound</span>
+<span class="en">Outbound Deployment Mode</span>
+</span>
+<div class="seg-grp" role="group" aria-label="Outbound Deployment Mode">
+<button aria-pressed="true" class="seg-btn active" id="mode-btn-standalone" type="button">
+<span class="fa">Mode Standalone</span><span class="en">Mode Standalone</span>
+</button>
+<button aria-pressed="false" class="seg-btn" id="mode-btn-vps" type="button">
+<span class="fa">Mode +VPS (Cloady)</span><span class="en">Mode +VPS (Cloady)</span>
+</button>
+</div>
+</div>
+<div hidden id="vps-cloady-panel">
+<div class="chain-mode-box" style="margin-bottom:10px">
+<div class="chain-mode-head">
+<strong style="font-size:12.5px"><span class="fa">Koneksi Cepat Cloady.io / VPS (SOCKS5h Primary Fail-Closed)</span><span class="en">Cloady.io / VPS Quick Connect (SOCKS5h Primary Fail-Closed)</span></strong>
+<a class="inline-link mono" href="https://github.com/awaqian/Nightlines#penggunaan-di-server-vps-step-by-step" id="link-vps-readme" rel="noopener noreferrer" style="font-size:11.5px" target="_blank">Panduan VPS (README)</a>
+</div>
+<div class="field-grid" style="margin-top:8px">
+<div>
+<label class="fld-label" for="s-cloady-host"><span class="fa">Host Cloady / VPS (:Port)</span><span class="en">Cloady / VPS Host (:Port)</span></label>
+<input dir="ltr" id="s-cloady-host" placeholder="nama-app.cloady.io:1080" type="text"/>
+</div>
+<div>
+<label class="fld-label" for="s-cloady-user"><span class="fa">Username (PROXY_USER)</span><span class="en">Username (PROXY_USER)</span></label>
+<input autocomplete="off" dir="ltr" id="s-cloady-user" placeholder="nl_bridge_user" type="text"/>
+</div>
+<div>
+<label class="fld-label" for="s-cloady-pass"><span class="fa">Password (PROXY_PASS)</span><span class="en">Password (PROXY_PASS)</span></label>
+<input autocomplete="new-password" dir="ltr" id="s-cloady-pass" placeholder="PROXY_PASS" type="password"/>
+</div>
+</div>
+<div class="actions" style="margin-top:8px">
+<button class="btn ghost sm-btn" id="btn-test-cloady-chain" type="button">
+<svg class="ic ic-sm"><use href="#i-radar"></use></svg>
+<span class="fa">Test Koneksi Chain</span><span class="en">Test Chain Connection</span>
+</button>
+<span class="mono sm" id="cloady-test-res"></span>
+</div>
+</div>
 <label class="fld-label" for="s-chain">
 <span class="fa">Proksi Outbound Berantai Utama (Hanya SOCKS4 / SOCKS5 / HTTPS)</span>
 <span class="en">Primary Chain Outbound Proxy (SOCKS4 / SOCKS5 / HTTPS Only)</span>
 </label>
 <p class="hint"><span class="fa"><strong>Chain Utama &amp; Anti-Bocor:</strong> Saat diisi, Outbound Chain menjadi <strong>jalur utama eksklusif</strong> (tidak masuk deretan fallback Direct/ProxyIP/NAT64) dengan proteksi anti-bocor (fail-closed + remote DNS via SOCKS4a/SOCKS5/HTTPS + retry transien otomatis 1x). <strong>Hanya didukung:</strong> <code>socks4://</code>, <code>socks4a://</code>, <code>socks5://</code>, <code>socks5h://</code>, dan <code>https://</code>. Protokol VLESS/VMess/Trojan/SS/HTTP biasa ditolak. Saat SOCKS dipakai bersama <strong>Preset Gaming MLBB</strong>, split-route UDP MLBB tetap aktif di klien agar ping game tetap rendah dan stabil.</span><span class="en"><strong>Primary &amp; Anti-Leak Chain:</strong> When set, Outbound Chain is the <strong>exclusive primary route</strong> (never behind Direct/ProxyIP/NAT64 fallback) with fail-closed anti-leak protection, remote DNS resolution (SOCKS4a/SOCKS5/HTTPS), and automatic 1x transient retry. <strong>Supported only:</strong> <code>socks4://</code>, <code>socks4a://</code>, <code>socks5://</code>, <code>socks5h://</code>, and <code>https://</code>. VLESS/VMess/Trojan/SS/plain HTTP are rejected. Compatible with <strong>MLBB Gaming Preset</strong> so MLBB UDP split-routing stays active alongside SOCKS.</span></p><div class="fld">
-<input dir="ltr" id="s-chain" placeholder="socks5://user:pass@proxy.example.com:1080  /  socks4://host:1080  /  https://user:pass@proxy.example.com:443" type="text"/>
+<input dir="ltr" id="s-chain" placeholder="socks5h://user:pass@nama-app.cloady.io:1080  /  socks4://host:1080  /  https://user:pass@proxy.example.com:443" type="text"/>
 <button class="btn ghost sm-btn" id="btn-test-chain" type="button">TEST</button>
-</div>
-<div class="chain-mode-box">
-<div class="chain-mode-head">
-<span class="badge ok" id="chain-mode-badge">UTAMA · ANTI-BOCOR (Chain Only)</span>
-<span class="badge ok" id="chain-gaming-badge" style="display:none">SOCKS + GAMING MLBB AKTIF</span>
-</div>
-<p class="hint" style="margin-top:6px"><span class="fa"><strong>Mode Utama (Fail-Closed Anti-Bocor):</strong> Jika Chain diisi, seluruh trafik Worker diteruskan langsung lewat <code>Chain Utama</code> tanpa pernah mencoba <code>Direct</code>, <code>ProxyIP</code>, atau <code>NAT64</code> sehingga tidak ada kebocoran IP Cloudflare maupun DNS. Jika Chain dikosongkan, jalur standar (<code>Direct &rarr; ProxyIP &rarr; NAT64</code>) digunakan.</span><span class="en"><strong>Primary Mode (Fail-Closed Anti-Leak):</strong> When Chain is configured, all Worker traffic routes exclusively through <code>Primary Chain</code> with zero <code>Direct</code>, <code>ProxyIP</code>, or <code>NAT64</code> leakage. When Chain is empty, standard routing (<code>Direct &rarr; ProxyIP &rarr; NAT64</code>) applies.</span></p>
-<div class="chain-route-telemetry" id="chain-route-telemetry" dir="ltr">x-nightlines-route: direct 0 · chain 0 · proxyip 0 · nat64 0</div>
 </div>
 <details class="chain-importer" id="chain-importer">
 <summary><span class="fa">Impor Config Outbound (SOCKS4 / SOCKS5 / HTTPS — Clash YAML · Sing-box JSON · Xray JSON · URI)</span><span class="en">Import Outbound Config (SOCKS4 / SOCKS5 / HTTPS — Clash YAML · Sing-box JSON · Xray JSON · URI)</span></summary>
@@ -1199,6 +1233,15 @@
 <div class="chain-preview" hidden id="chain-preview"></div>
 </div>
 </details>
+</div>
+<div class="chain-mode-box">
+<div class="chain-mode-head">
+<span class="badge ok" id="chain-mode-badge">STANDALONE · Direct -&gt; ProxyIP -&gt; NAT64</span>
+<span class="badge ok" id="chain-gaming-badge" style="display:none">SOCKS + GAMING MLBB AKTIF</span>
+</div>
+<p class="hint" style="margin-top:6px"><span class="fa"><strong>Mode Utama (Fail-Closed Anti-Bocor):</strong> Jika Mode +VPS aktif dan Chain diisi, seluruh trafik Worker diteruskan langsung lewat <code>Chain Utama</code> tanpa pernah mencoba <code>Direct</code>, <code>ProxyIP</code>, atau <code>NAT64</code> sehingga tidak ada kebocoran IP Cloudflare maupun DNS. Di <strong>Mode Standalone</strong>, Outbound Chain dinonaktifkan dan jalur standar (<code>Direct &rarr; ProxyIP &rarr; NAT64</code>) digunakan.</span><span class="en"><strong>Primary Mode (Fail-Closed Anti-Leak):</strong> When +VPS Mode is active and Chain is configured, all Worker traffic routes exclusively through <code>Primary Chain</code> with zero <code>Direct</code>, <code>ProxyIP</code>, or <code>NAT64</code> leakage. In <strong>Standalone Mode</strong>, Outbound Chain is disabled and standard routing (<code>Direct &rarr; ProxyIP &rarr; NAT64</code>) applies.</span></p>
+<div class="chain-route-telemetry" id="chain-route-telemetry" dir="ltr">x-nightlines-route: direct 0 · chain 0 · proxyip 0 · nat64 0</div>
+</div>
 </div>
 </div><div class="card net-telegram">
 <p class="kicker">

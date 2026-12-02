@@ -1,0 +1,31 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "vless",
+      "tag": "vless-ws-cf",
+      "listen": "::",
+      "listen_port": 8080,
+      "users": [
+        {
+          "uuid": "REPLACE_WITH_YOUR_UUID"
+        }
+      ],
+      "transport": {
+        "type": "ws",
+        "path": "/nl-ws-edge",
+        "max_early_data": 2048,
+        "early_data_header_name": "Sec-WebSocket-Protocol"
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ]
+}
