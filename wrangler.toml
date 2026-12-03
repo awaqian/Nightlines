@@ -26,6 +26,16 @@ PROXYIP = ""
 # binding = "NL_ANALYTICS"
 # dataset = "nightlines_metrics"
 
+# Optional: Workers VPC Networks binding for zero-port outbound SOCKS chain over Cloudflare Tunnel.
+# Plaintext TCP only (SOCKS4/4a/5/5h; HTTPS chain is rejected when VPC mode is active).
+# Requires Connectivity Directory Admin role to bind directly to tunnel_id (or Bind role for existing binding).
+# Uncomment and replace tunnel_id with your Cloudflare Tunnel UUID (or use network_id = "cf1:network" for Mesh).
+# Note: Bindings are part of Worker version metadata; API/Dashboard deploys must attach the binding too.
+# [[vpc_networks]]
+# binding = "NL_VPC"
+# tunnel_id = "00000000-0000-0000-0000-000000000000"
+# remote = true
+
 [observability]
 enabled = false
 

@@ -112,6 +112,8 @@ export const DEFAULT_SETTINGS = {
   chainProxy: '',
   chainMode: 'primary',
   outboundDeployMode: 'standalone',
+  chainViaVpc: false,
+  chainVpcHost: '',
 
   enableTgProxy: true,
   tgProxySecret: '',
@@ -556,8 +558,24 @@ export function sanitizeSettings(patch = {}, current = DEFAULT_SETTINGS) {
         ? 'vps'
         : 'standalone';
   }
+  if (typeof safePatch.chainViaVpc === 'boolean') {
+    next.chainViaVpc = safePatch.chainViaVpc;
+  } else {
+    next.chainViaVpc = Boolean(next.chainViaVpc);
+  }
+  if (typeof safePatch.chainVpcHost === 'string') {
+    next.chainVpcHost = safePatch.chainVpcHost
+      .trim()
+      .replace(/^(?:socks4a?|socks5h?|socks|tcp|https?):\/\//i, '')
+      .replace(/\/.*$/, '')
+      .replace(/[^a-zA-Z0-9.:_\[\]-]/g, '')
+      .slice(0, 255);
+  } else {
+    next.chainVpcHost = String(next.chainVpcHost || '').slice(0, 255);
+  }
   if (next.outboundDeployMode === 'standalone') {
     next.chainProxy = '';
+    next.chainViaVpc = false;
   }
   // Outbound Chain is ALWAYS Primary (Fail-Closed Anti-Leak), never in the fallback queue
   next.chainMode = 'primary';

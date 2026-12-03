@@ -1213,6 +1213,23 @@
 <span class="mono sm" id="cloady-test-res"></span>
 </div>
 </div>
+<div class="chain-mode-box" id="vps-vpc-box" style="margin-bottom:10px">
+<div class="chain-mode-head">
+<label class="chk" style="margin:0">
+<input id="s-chain-vpc" type="checkbox"/>
+<span>
+<span class="fa">Chain via VPC (tunnel saja, 0 port publik)</span>
+<span class="en">Chain via VPC (tunnel only, 0 public ports)</span>
+</span>
+</label>
+<span class="badge" id="vpc-bind-badge">VPC: CHECKING</span>
+</div>
+<div hidden id="vps-vpc-host-wrap" style="margin-top:8px">
+<label class="fld-label" for="s-chain-vpc-host"><span class="fa">Host Internal VPC (opsional :port)</span><span class="en">Internal VPC Host (optional :port)</span></label>
+<input dir="ltr" id="s-chain-vpc-host" placeholder="nightlines-hub.internal" type="text"/>
+<p class="hint" style="margin-top:4px"><span class="fa">Memakai binding <code>env.NL_VPC.connect(&quot;host:port&quot;)</code> (TCP plaintext SOCKS4/SOCKS5 saja; <code>https://</code> ditolak dan tanpa fallback publik). Kosongkan bila host sudah sama dengan Chain URI.</span><span class="en">Uses <code>env.NL_VPC.connect(&quot;host:port&quot;)</code> (plaintext TCP SOCKS4/SOCKS5 only; <code>https://</code> rejected, fail-closed with zero public fallback). Leave blank to use the Chain URI host.</span></p>
+</div>
+</div>
 <label class="fld-label" for="s-chain">
 <span class="fa">Proksi Outbound Berantai Utama (Hanya SOCKS4 / SOCKS5 / HTTPS)</span>
 <span class="en">Primary Chain Outbound Proxy (SOCKS4 / SOCKS5 / HTTPS Only)</span>

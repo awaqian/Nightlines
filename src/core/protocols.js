@@ -452,6 +452,96 @@ async function safeConnect(hostname, port, options) {
   return sock;
 }
 
+export function hasVpcBinding(env) {
+  return Boolean(env && env.NL_VPC && typeof env.NL_VPC.connect === 'function');
+}
+
+export function isVpcChainEnabled(settings) {
+  return Boolean(settings && settings.chainViaVpc === true);
+}
+
+export function parseVpcHostOverride(rawHost) {
+  const raw = String(rawHost || '').trim();
+  if (!raw) return null;
+  const stripped = raw.replace(/^(?:socks4a?|socks5h?|socks|tcp|https?):\/\//i, '').replace(/\/.*$/, '').trim();
+  if (!stripped || /[\r\n\0\s]/.test(stripped)) return null;
+  let host = stripped;
+  let port = null;
+  if (stripped.startsWith('[')) {
+    const m = stripped.match(/^\[([^\]]+)\](?::(\d+))?$/);
+    if (!m) return null;
+    host = m[1];
+    if (m[2] !== undefined) {
+      port = Number(m[2]);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    }
+  } else {
+    const colonCount = (stripped.match(/:/g) || []).length;
+    if (colonCount === 1) {
+      const idx = stripped.lastIndexOf(':');
+      const portPart = stripped.slice(idx + 1);
+      if (!/^\d+$/.test(portPart)) return null;
+      port = Number(portPart);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+      host = stripped.slice(0, idx);
+    }
+  }
+  const cleanHost = host.trim().replace(/^\[|\]$/g, '');
+  if (!isValidSocketHost(cleanHost)) return null;
+  return { host: cleanHost, port };
+}
+
+/**
+ * Return a `connect(host, port, opts)`-compatible dialer backed by a Workers VPC Networks binding (`env.NL_VPC`).
+ * Plaintext TCP only; rejects missing binding or TLS (`secureTransport: 'on'`) fail-closed without public fallback.
+ */
+export function getVpcConnect(env, hostOverride = '') {
+  if (!hasVpcBinding(env)) {
+    throw new Error('Binding VPC NL_VPC tidak ditemukan — deploy Worker dengan binding [[vpc_networks]] binding = "NL_VPC".');
+  }
+  const rawOverride = String(hostOverride || '').trim();
+  const override = rawOverride ? parseVpcHostOverride(rawOverride) : null;
+  if (rawOverride && !override) {
+    throw new Error('Host internal VPC tidak valid.');
+  }
+  const vpcBinding = env.NL_VPC;
+  return async function vpcConnect(hostname, port, options) {
+    if (options?.secureTransport === 'on') {
+      throw new Error('Chain HTTPS (TLS) tidak didukung pada mode VPC — Workers VPC connect() hanya mendukung TCP plaintext (gunakan SOCKS4/SOCKS5).');
+    }
+    const targetHost = override?.host || hostname;
+    const targetPort = override?.port || port;
+    const cleanHost = String(targetHost || '').trim().replace(/^\[|\]$/g, '');
+    const cleanPort = Number(targetPort);
+    if (!isValidSocketHost(cleanHost) || !Number.isInteger(cleanPort) || cleanPort < 1 || cleanPort > 65535) {
+      throw new Error(`Invalid VPC target endpoint: ${cleanHost}:${targetPort}`);
+    }
+    const address = cleanHost.includes(':') ? `[${cleanHost}]:${cleanPort}` : `${cleanHost}:${cleanPort}`;
+    const sock = await vpcBinding.connect(address);
+    if (sock && sock.opened && typeof sock.opened.catch === 'function') {
+      sock.opened.catch(() => {});
+    }
+    if (sock && sock.closed && typeof sock.closed.catch === 'function') {
+      sock.closed.catch(() => {});
+    }
+    return sock;
+  };
+}
+
+async function dialChainRuntime(spec, targetHost, targetPort, timeoutMs, signal, { settings, env, deps, connectFn }) {
+  if (isVpcChainEnabled(settings)) {
+    const parsed = parseChainProxy(spec);
+    if (parsed && parsed.protocol === 'https') {
+      throw new Error('Chain HTTPS (https://) tidak didukung saat mode VPC aktif — Workers VPC connect() hanya mendukung TCP plaintext (gunakan SOCKS4/SOCKS5).');
+    }
+    const vpcDialFn = typeof deps?.vpcConnect === 'function'
+      ? deps.vpcConnect
+      : getVpcConnect(env, settings?.chainVpcHost || '');
+    return connectChain(spec, targetHost, targetPort, vpcDialFn, timeoutMs, signal);
+  }
+  return connectChain(spec, targetHost, targetPort, connectFn, timeoutMs, signal);
+}
+
 function safeCloseSocket(sock) {
   if (!sock) return;
   try {
@@ -1231,7 +1321,7 @@ export async function startTcpSession({
 }) {
   const sessionStartMs = Date.now();
   const connectFn = deps?.connect || safeConnect;
-  const chainDialFn = deps?.connectChain || ((spec, host, port, timeoutMs, signal) => connectChain(spec, host, port, connectFn, timeoutMs, signal));
+  const chainDialFn = deps?.connectChain || ((spec, host, port, timeoutMs, signal) => dialChainRuntime(spec, host, port, timeoutMs, signal, { settings, env, deps, connectFn }));
   const nat64ResolveFn = deps?.resolveNat64 || resolveNat64Target;
   const defaultProxyIPs = deps && Array.isArray(deps.defaultProxyIPs) ? deps.defaultProxyIPs : DEFAULT_PROXY_IPS;
   const nowFn = typeof deps?.now === 'function' ? deps.now : Date.now;
@@ -1252,7 +1342,8 @@ export async function startTcpSession({
     if (!msg) return true;
     if (msg.includes('ditolak') || msg.includes('tidak didukung') || msg.includes('tidak diizinkan') ||
         msg.includes('tidak valid') || msg.includes('dibatalkan') || msg.includes('kosong') ||
-        msg.includes('ipv6 literal')) {
+        msg.includes('ipv6 literal') || msg.includes('binding vpc') || msg.includes('nl_vpc') ||
+        msg.includes('tidak ditemukan') || msg.includes('plaintext')) {
       return false;
     }
     return true;
@@ -2256,7 +2347,7 @@ export async function handlePrivateDoH(request, upstreamDoH = 'https://1.1.1.1/d
 
 /* ------------------------------------------- Server-side ProxyIP / Chain probe */
 
-export async function probeOutboundEndpoint(spec, parentSignal = null) {
+export async function probeOutboundEndpoint(spec, parentSignal = null, options = null) {
   const t0 = Date.now();
   let tid = null;
   let openedSock = null;
@@ -2277,11 +2368,24 @@ export async function probeOutboundEndpoint(spec, parentSignal = null) {
 
     if (/^(socks4a?|socks5?h?|https?|vless|vmess|trojan|ss):\/\//i.test(raw) || isStructuredChainConfig(raw)) {
       clearTimeout(tid);tid=null;
+      const useVpc = isVpcChainEnabled(options?.settings);
       const parsedChain = parseChainProxy(raw);
-      const chained = await connectChain(raw, 'www.gstatic.com', 443, safeConnect, 4800, parentSignal);
+      if (useVpc && parsedChain?.protocol === 'https') {
+        throw new Error('Chain HTTPS (https://) tidak didukung saat mode VPC aktif — Workers VPC connect() hanya mendukung TCP plaintext (gunakan SOCKS4/SOCKS5).');
+      }
+      const dialFn = useVpc
+        ? (typeof options?.deps?.vpcConnect === 'function'
+            ? options.deps.vpcConnect
+            : getVpcConnect(options?.env, options?.settings?.chainVpcHost || ''))
+        : (options?.deps?.connect || safeConnect);
+      const chained = await connectChain(raw, 'www.gstatic.com', 443, dialFn, 4800, parentSignal);
       openedSock=chained.socket;safeCloseSocket(openedSock);
-      const masked = `${parsedChain.protocol}://${parsedChain.host}:${parsedChain.port}` +
-        (parsedChain.net ? ` (${parsedChain.net}${parsedChain.tls ? '+tls' : ''})` : '');
+      const vpcOverride = useVpc ? parseVpcHostOverride(options?.settings?.chainVpcHost || '') : null;
+      const effHost = vpcOverride?.host || parsedChain.host;
+      const effPort = vpcOverride?.port || parsedChain.port;
+      const masked = `${parsedChain.protocol}://${effHost}:${effPort}` +
+        (parsedChain.net ? ` (${parsedChain.net}${parsedChain.tls ? '+tls' : ''})` : '') +
+        (useVpc ? ' (vpc)' : '');
       return {
         ok: true,
         route: 'chain',
@@ -2290,6 +2394,7 @@ export async function probeOutboundEndpoint(spec, parentSignal = null) {
         protocol: parsedChain.protocol,
         transport: parsedChain.net || 'tcp',
         target: masked,
+        viaVpc: useVpc,
         latencyMs: Date.now() - t0,
       };
     }
@@ -2527,7 +2632,7 @@ async function dialXhttpOutbound({
   signal = null,
 }) {
   const connectFn = deps?.connect || safeConnect;
-  const chainDialFn = deps?.connectChain || ((spec, host, port, timeoutMs, sig) => connectChain(spec, host, port, connectFn, timeoutMs, sig));
+  const chainDialFn = deps?.connectChain || ((spec, host, port, timeoutMs, sig) => dialChainRuntime(spec, host, port, timeoutMs, sig, { settings, env, deps, connectFn }));
   const nat64ResolveFn = deps?.resolveNat64 || resolveNat64Target;
   const defaultProxyIPs = deps && Array.isArray(deps.defaultProxyIPs) ? deps.defaultProxyIPs : DEFAULT_PROXY_IPS;
   const nowFn = typeof deps?.now === 'function' ? deps.now : Date.now;
@@ -2583,7 +2688,7 @@ async function dialXhttpOutbound({
             socket = null;
             initialPreRead = null;
             const msg = String(err?.message || err).toLowerCase();
-            const nonTransient = msg.includes('ditolak') || msg.includes('tidak didukung') || msg.includes('tidak diizinkan') || msg.includes('tidak valid') || msg.includes('dibatalkan');
+            const nonTransient = msg.includes('ditolak') || msg.includes('tidak didukung') || msg.includes('tidak diizinkan') || msg.includes('tidak valid') || msg.includes('dibatalkan') || msg.includes('binding vpc') || msg.includes('nl_vpc') || msg.includes('tidak ditemukan') || msg.includes('plaintext');
             if (t + 1 < maxChainTries && !nonTransient && !signal?.aborted) {
               await new Promise((r) => setTimeout(r, settings.gamingPreset ? 100 : 180));
               continue;

@@ -4,6 +4,16 @@ Semua perubahan penting pada proyek Nightlines dicatat di berkas ini.
 
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/) dan [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-03
+
+### Ditambahkan
+- **Dukungan Workers VPC Networks (`[[vpc_networks]]`):** Menambahkan jalur dial Outbound Chain melalui Cloudflare Tunnel (`env.NL_VPC.connect("host:port")`) agar server hub/VPS dapat berjalan dengan **0 port publik**.
+  - `wrangler.toml`: Blok `[[vpc_networks]]` opsional (`binding = "NL_VPC"`, `remote = true`) dalam keadaan dikomentari secara default sehingga perilaku deploy standar tidak berubah.
+  - `src/core/protocols.js`: Helper `hasVpcBinding`, `isVpcChainEnabled`, `parseVpcHostOverride`, dan `getVpcConnect` pada seam `deps.connect`, plus `probeOutboundEndpoint` sadar VPC. Fail-closed tanpa fallback ke egress publik saat binding hilang atau gagal, serta menolak chain `https://` karena VPC `connect()` hanya mendukung TCP plaintext.
+  - `src/core/storage.js` & `src/core/worker.js`: Setting `chainViaVpc` (default `false`) dan `chainVpcHost` (default `''`), validasi ketat di `PUT/POST /api/settings` (hanya Mode +VPS, tolak `https://` saat VPC aktif), status `chainViaVpc` + `vpcBound` pada `GET /api/routes`, serta dukungan VPC pada `POST /api/test-proxyip` / `/api/tools/probe-proxy`.
+  - Panel Admin (`src/ui/index.html`, `src/ui/app.js`): Toggle **Chain via VPC**, input **Host Internal VPC**, badge status binding `NL_VPC`, dan integrasi tombol **Test Koneksi Chain**.
+  - Dokumentasi `README.md` (sub-bagian **Mode +VPS via VPC**) dan suite uji unit `tests/unit/test-vpc-chain.mjs`.
+
 ## [1.1.0] - 2026-12-02
 
 ### Ditambahkan

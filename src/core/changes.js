@@ -1,22 +1,22 @@
 export const INSTALLED_CHANGES = {
-  version: '1.1.0',
-  edition: '1.1.0',
+  version: '1.2.0',
+  edition: '1.2.0',
   items: [
     {
-      id: 'Toggle Mode Panel: Mode Standalone vs Mode +VPS (Cloady) di panel admin, tersimpan persisten (outboundDeployMode, default Standalone).',
-      en: 'Panel mode toggle: Standalone Mode vs +VPS Mode (Cloady) in the admin panel, persisted (outboundDeployMode, default Standalone).',
+      id: 'Dukungan Workers VPC Networks ([[vpc_networks]] binding NL_VPC) untuk Outbound Chain SOCKS4/4a/5/5h lewat Cloudflare Tunnel tanpa membuka port publik (0 port publik), fail-closed tanpa fallback ke egress publik.',
+      en: 'Workers VPC Networks support ([[vpc_networks]] binding NL_VPC) for SOCKS4/4a/5/5h outbound chain over Cloudflare Tunnel with 0 public ports, fail-closed with zero fallback to public egress.',
     },
     {
-      id: 'Mode +VPS: form cepat Cloady (host cloady.io, username, password) + tombol Test Koneksi Chain; chain aktif sebagai primary outbound fail-closed tanpa fallback Direct/ProxyIP/NAT64.',
-      en: '+VPS Mode: quick Cloady form (cloady.io host, username, password) + Test Chain Connection button; the chain runs as fail-closed primary outbound with no Direct/ProxyIP/NAT64 fallback.',
+      id: 'Setting chainViaVpc + chainVpcHost (default mati) di storage/API dengan validasi ketat: hanya untuk Mode +VPS, menolak chain https:// (VPC connect() hanya mendukung TCP plaintext), dan probe /api/test-proxyip sadar VPC.',
+      en: 'Added chainViaVpc + chainVpcHost settings (default off) in storage/API with strict validation: +VPS mode only, rejects https:// chains (VPC connect() supports plaintext TCP only), and VPC-aware /api/test-proxyip probe.',
     },
     {
-      id: 'Mode Standalone: form Cloady disembunyikan dan Outbound Chain dikosongkan otomatis; trafik memakai rute standar Direct -> ProxyIP -> NAT64.',
-      en: 'Standalone Mode: the Cloady form is hidden and the Outbound Chain is cleared automatically; traffic follows the standard Direct -> ProxyIP -> NAT64 route.',
+      id: 'Panel Mode +VPS menambahkan toggle Chain via VPC, input Host Internal VPC, dan indikator status binding dari GET /api/routes (vpcBound).',
+      en: '+VPS panel adds Chain via VPC toggle, Internal VPC Host input, and live binding status badge from GET /api/routes (vpcBound).',
     },
     {
-      id: 'Panduan VPS step-by-step di README.md (Mode Standalone vs Mode +VPS, Cloady Bridge 3 mode, alternatif Oracle AMD 1 GB) + paket docker-bridges/.',
-      en: 'Step-by-step VPS guide in README.md (Standalone vs +VPS Mode, 3-mode Cloady Bridge, Oracle AMD 1 GB alternative) plus the docker-bridges/ package.',
+      id: 'Panduan lengkap Mode +VPS via VPC di README.md dan blok [[vpc_networks]] opsional (dikomentari default) di wrangler.toml.',
+      en: 'Step-by-step +VPS via VPC guide in README.md and optional commented [[vpc_networks]] block in wrangler.toml.',
     },
   ],
 };

@@ -1,5 +1,5 @@
 /**
- * NIGHTLINES v1.1.0 — Cloudflare Worker & Pages Entrypoint (Free-Tier 10ms CPU optimized).
+ * NIGHTLINES v1.2.0 — Cloudflare Worker & Pages Entrypoint (Free-Tier 10ms CPU optimized).
  */
 
 export { NightlinesCoordinator } from './coordinator.js';
@@ -32,7 +32,9 @@ import {
   handlePrivateDoH,
   handleTunnelWS,
   handleTunnelXhttp,
+  hasVpcBinding,
   normalizeChainMode,
+  parseVpcHostOverride,
   parseXhttpRoute,
   probeOutboundEndpoint,
 } from './protocols.js';
@@ -761,9 +763,39 @@ async function handleApi(request, url, env, runtime) {
     if (patch.__parseError) return json({ ok: false, error: patch.__parseError }, 400);
 
     if(Array.isArray(patch.cleanIPs)&&patch.cleanIPs.length>4096)return json({ok:false,error:'Daftar tersimpan maksimal 4096 entri; pemindaian berkelanjutan tidak dibatasi.'},400);
-    if(patch.outboundDeployMode==='standalone'){patch.chainProxy='';}
+    const hasExplicitChainPatch = typeof patch.chainProxy === 'string' && !isBareProxyIP(patch.chainProxy);
+    const resolvedDeployMode =
+      patch.outboundDeployMode === 'standalone' || patch.outboundDeployMode === 'vps'
+        ? patch.outboundDeployMode
+        : hasExplicitChainPatch
+          ? (patch.chainProxy.trim() ? 'vps' : 'standalone')
+          : (state.settings.outboundDeployMode === 'vps' ||
+             (state.settings.outboundDeployMode !== 'standalone' && Boolean(String(state.settings.chainProxy || '').trim()))
+              ? 'vps'
+              : 'standalone');
+    if (patch.chainViaVpc === true && resolvedDeployMode !== 'vps') {
+      return json({ ok: false, error: 'Mode Chain via VPC hanya dapat diaktifkan pada Mode +VPS (outboundDeployMode = "vps").' }, 400);
+    }
+    if(patch.outboundDeployMode==='standalone'){patch.chainProxy='';patch.chainViaVpc=false;}
+    if (typeof patch.chainVpcHost === 'string' && patch.chainVpcHost.trim()) {
+      if (/[\r\n\0\s]/.test(patch.chainVpcHost.trim()) || !parseVpcHostOverride(patch.chainVpcHost)) {
+        return json({ ok: false, error: 'Host internal VPC tidak valid (contoh: nightlines-hub.internal atau nightlines-hub.internal:1080).' }, 400);
+      }
+    }
     if(typeof patch.chainProxy==='string'&&isBareProxyIP(patch.chainProxy)){patch.proxyIPs=[patch.chainProxy.trim().replace(/^\[|\]$/g,'')];patch.chainProxy='';}
-    if(patch.chainProxy!==undefined){try{const parsedChain=parseChainProxy(patch.chainProxy);if(parsedChain){assertChainRuntimeSupported(parsedChain);if(parsedChain.canonicalUri)patch.chainProxy=parsedChain.canonicalUri;}}catch(e){return json({ok:false,error:e.message},400);}}
+    let parsedChain = null;
+    if(patch.chainProxy!==undefined){try{parsedChain=parseChainProxy(patch.chainProxy);if(parsedChain){assertChainRuntimeSupported(parsedChain);if(parsedChain.canonicalUri)patch.chainProxy=parsedChain.canonicalUri;}}catch(e){return json({ok:false,error:e.message},400);}}
+    else if(state.settings.chainProxy){try{parsedChain=parseChainProxy(state.settings.chainProxy);}catch{}}
+    const nextChainViaVpc =
+      typeof patch.chainViaVpc === 'boolean'
+        ? patch.chainViaVpc
+        : (resolvedDeployMode === 'standalone' ? false : Boolean(state.settings.chainViaVpc));
+    if (nextChainViaVpc && parsedChain && parsedChain.protocol === 'https') {
+      return json(
+        { ok: false, error: 'Chain HTTPS (https://) tidak didukung saat mode VPC aktif — Workers VPC connect() hanya mendukung TCP plaintext (gunakan SOCKS4/SOCKS5).' },
+        400
+      );
+    }
     const nextWsPath = typeof patch.wsPath === 'string'
       ? ((patch.wsPath.trim().split('?')[0] || '/').startsWith('/') ? (patch.wsPath.trim().split('?')[0] || '/') : '/' + (patch.wsPath.trim().split('?')[0] || '/')).slice(0, 64)
       : (state.settings.wsPath || '/');
@@ -1047,6 +1079,9 @@ async function handleApi(request, url, env, runtime) {
         chainConfigured: Boolean(state.settings.chainProxy),
         chainPrimary: Boolean(state.settings.chainProxy),
         antiLeak: Boolean(state.settings.chainProxy),
+        chainViaVpc: Boolean(state.settings.chainViaVpc),
+        chainVpcHost: String(state.settings.chainVpcHost || ''),
+        vpcBound: hasVpcBinding(env),
         chainMode: state.settings.chainProxy ? 'primary' : 'direct',
         order: state.settings.chainProxy
           ? ['chain']
@@ -1066,16 +1101,28 @@ async function handleApi(request, url, env, runtime) {
     const body = await readJsonBody(request);
     if (body.__parseError) return json({ ok: false, error: body.__parseError }, 400);
     let target=body.target||'';
+    const probeViaVpc = typeof body.chainViaVpc === 'boolean' ? body.chainViaVpc : Boolean(state.settings.chainViaVpc);
+    const probeVpcHost = typeof body.chainVpcHost === 'string'
+      ? body.chainVpcHost.trim().slice(0, 255)
+      : String(state.settings.chainVpcHost || '');
     if(body.kind==='chain'&&!isBareProxyIP(target)){
       try{
         const parsedChain=parseChainProxy(target);
         if(parsedChain){
           assertChainRuntimeSupported(parsedChain);
+          if(probeViaVpc && parsedChain.protocol==='https'){
+            return json({ok:false,error:'Chain HTTPS (https://) tidak didukung saat mode VPC aktif — Workers VPC connect() hanya mendukung TCP plaintext (gunakan SOCKS4/SOCKS5).'},400,{'x-nightlines-route':'none'});
+          }
           if(parsedChain.canonicalUri)target=parsedChain.canonicalUri;
         }
       }catch(e){return json({ok:false,error:e.message},400,{'x-nightlines-route':'none'});}
     }
-    const result = await probeOutboundEndpoint(target, request.signal);
+    const result = await probeOutboundEndpoint(target, request.signal, {
+      env,
+      settings: probeViaVpc
+        ? { ...state.settings, chainViaVpc: true, chainVpcHost: probeVpcHost }
+        : { ...state.settings, chainViaVpc: false },
+    });
     const routeTag = result.ok ? (result.route || (body.kind === 'chain' ? 'chain' : 'proxyip')) : 'none';
     return json(result, 200, { 'x-nightlines-route': routeTag });
   }

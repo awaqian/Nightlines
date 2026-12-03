@@ -1,4 +1,4 @@
-# Nightlines v1.1.0
+# Nightlines v1.2.0
 
 Panel proxy multi-protokol serverless (VLESS WebSocket/XHTTP, VMess AEAD, Trojan, Private DoH, dan Telegram Web Proxy) untuk Cloudflare Workers & Pages. Gratis, sumber terbuka, dan dibundel menjadi satu file ES Module di bawah 1 MiB.
 
@@ -59,7 +59,7 @@ npx wrangler deploy
 
 ## Mode Standalone vs Mode +VPS
 
-Nightlines v1.0.0 mendukung dua mode operasi outbound yang dapat diganti langsung dari panel admin (`/panel` → kartu **Outbound: ProxyIP, NAT64 & Chain**):
+Nightlines v1.2.0 mendukung dua mode operasi outbound yang dapat diganti langsung dari panel admin (`/panel` → kartu **Outbound: ProxyIP, NAT64 & Chain**):
 
 | Aspek | Mode Standalone (Default) | Mode +VPS (Cloady / VPS) |
 | --- | --- | --- |
@@ -134,7 +134,7 @@ Pilih salah satu dari 3 mode Cloady berikut:
 2. **Mode 1 — Zero-Port Tunnel / Workers VPC (`docker-compose.yml`, Rekomendasi Keamanan):**
    - Menjalankan `gogost/gost` pada port internal `egress:1080` (`expose` internal saja, **0 port publik**) dan `cloudflare/cloudflared`.
    - Buat Tunnel di **Cloudflare Zero Trust → Networks → Tunnels**, salin tokennya ke `CLOUDFLARE_TUNNEL_TOKEN`, isi `PROXY_USER` dan `PROXY_PASS`, lalu **Deploy** folder `docker-bridges/cloady-bridge/`.
-   - Buat **Workers VPC Service** di Cloudflare yang mengarah ke tunnel tersebut pada target internal `egress:1080`.
+   - Hubungkan Worker melalui **Workers VPC Network** (`[[vpc_networks]]` di `wrangler.toml`, bukan VPC Services) ke `tunnel_id` tersebut dan ikuti panduan [Mode +VPS via VPC](#mode-vps-via-vpc-tunnel-saja-0-port-publik) di bawah.
 3. **Mode 3 — Hybrid Sing-box (`compose.hybrid-singbox.yml`, Opsional):**
    - Menjalankan `ghcr.io/sagernet/sing-box:latest` pada port `8080` (VLESS WebSocket path `/nl-ws-edge`) dan `443/udp` (IPv6).
    - Sebelum deploy, edit [`docker-bridges/cloady-bridge/sing-box/config.json`](docker-bridges/cloady-bridge/sing-box/config.json) dan ganti `REPLACE_WITH_YOUR_UUID` dengan UUID Anda, lalu pasangkan Custom Domain Proxied (Orange Cloud) di Cloudflare ke port `8080`.
@@ -171,6 +171,30 @@ rm -f /tmp/nl-cookies.txt
 ```
 
 Header respons HTTP/tunnel yang melewati jalur chain juga menyertakan `x-nightlines-route: chain` dan `x-nightlines-chain-mode: primary`.
+
+### Mode +VPS via VPC (Tunnel Saja, 0 Port Publik)
+
+Untuk menjalankan **Mode +VPS** tanpa membuka port publik `1080` di firewall server (semua dial SOCKS Worker melewati **Cloudflare Tunnel** via **Workers VPC Networks**, `env.NL_VPC.connect("host:port")`):
+
+1. **Siapkan Cloudflare Tunnel:** pastikan `cloudflared` di VPS/container terhubung ke tunnel Cloudflare Zero Trust Anda (mis. status *Healthy*).
+2. **Buat Hostname Route + Ingress TCP `cloudflared`:** di Cloudflare Zero Trust (atau konfigurasi ingress tunnel), arahkan hostname internal (mis. `nightlines-hub.internal`) ke layanan SOCKS lokal `tcp://127.0.0.1:1080` (atau `tcp://egress:1080` di Docker).
+3. **Tambahkan Binding `[[vpc_networks]]` di `wrangler.toml`:** buka komentar blok `[[vpc_networks]]` di `wrangler.toml` dan isi `tunnel_id` dengan UUID Cloudflare Tunnel Anda (`remote = true`), atau pakai `network_id = "cf1:network"` untuk Cloudflare Mesh:
+   ```toml
+   [[vpc_networks]]
+   binding = "NL_VPC"
+   tunnel_id = "<UUID_CLOUDFLARE_TUNNEL_ANDA>"
+   remote = true
+   ```
+   *(Catatan: binding merupakan bagian dari metadata versi Worker — bila deploy lewat API atau Dashboard, pastikan binding `NL_VPC` juga terpasang pada Worker.)*
+4. **Deploy Worker:** jalankan `npm run build && npx wrangler deploy` setelah blok `[[vpc_networks]]` aktif.
+5. **Aktifkan Toggle VPC di Panel:** buka `/panel` → **Mode +VPS (Cloady)**, isi kredensial SOCKS5/SOCKS4 (`socks5h://...`), centang **Chain via VPC (tunnel saja, 0 port publik)**, lalu isi **Host Internal VPC** (mis. `nightlines-hub.internal` atau `nightlines-hub.internal:1080`), dan pastikan badge menampilkan **`VPC: TERIKAT (NL_VPC)`**. Klik **Simpan Pengaturan**.
+6. **Test Koneksi Chain:** klik **Test Koneksi Chain** (atau `TEST`) untuk memastikan Worker dapat melakukan handshake SOCKS melalui tunnel VPC (`viaVpc: true`).
+7. **Tutup Port Publik `1080`:** setelah koneksi VPC terverifikasi berhasil, hapus aturan firewall publik port `1080` (`ufw`/`iptables`/Security List) dan pastikan `sing-box`/`gost` hanya listen di `127.0.0.1:1080` (atau jaringan internal Docker) sehingga **0 port proxy publik** terbuka.
+
+**Batasan Penting Mode VPC:**
+- **Hanya TCP Plaintext (SOCKS4/4a/5/5h):** `env.NL_VPC.connect("host:port")` hanya mendukung TCP plaintext. Chain `https://` (yang membutuhkan TLS) **ditolak eksplisit** saat mode VPC aktif.
+- **Fail-Closed Tanpa Fallback Publik:** bila mode VPC aktif tetapi binding `NL_VPC` tidak terpasang atau dial gagal, koneksi langsung gagal secara eksplisit — Nightlines **tidak pernah** melakukan fallback ke egress publik.
+- **Role Akun Cloudflare:** diperlukan role **Connectivity Directory Admin** untuk membuat binding langsung ke `tunnel_id` (atau **Connectivity Directory Bind** untuk memakai binding yang sudah ada).
 
 ### Langkah 5 — Alternatif Oracle Cloud AMD 1 GB Hub (`docker-bridges/oracle-amd-1gb-hub/`)
 

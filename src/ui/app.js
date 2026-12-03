@@ -92,6 +92,8 @@
     ghInfo: null,
     users: [],
     logs: [],
+    routeTelemetry: null,
+    vpcBound: null,
     selectedUserId: '',
     currentNodes: [],
     currentQrText: '',
@@ -1080,6 +1082,8 @@
         chainProxy: '',
         chainMode: 'primary',
         outboundDeployMode: 'standalone',
+        chainViaVpc: false,
+        chainVpcHost: '',
         enableTgProxy: true,
         tgProxySecret: '9f8e7d6c5b4a39281726354455667788',
         tgProxyDomain: '',
@@ -1305,6 +1309,20 @@
           },
         };
       }
+      if (path === '/api/routes') {
+        return {
+          ok: true,
+          chainConfigured: Boolean(ds.settings.chainProxy),
+          chainPrimary: Boolean(ds.settings.chainProxy),
+          antiLeak: Boolean(ds.settings.chainProxy),
+          chainViaVpc: Boolean(ds.settings.chainViaVpc),
+          chainVpcHost: ds.settings.chainVpcHost || '',
+          vpcBound: false,
+          chainMode: ds.settings.chainProxy ? 'primary' : 'direct',
+          order: ds.settings.chainProxy ? ['chain'] : ['direct', 'proxyip', 'nat64'],
+          telemetry: STATE.routeTelemetry || { counts: { direct: 0, chain: 0, proxyip: 0, nat64: 0, none: 0 }, recent: [] }
+        };
+      }
       if (path === '/api/backup') {
         return { ok: true, version: 2, exportedAt: new Date().toISOString(), settings: ds.settings, users: ds.users };
       }
@@ -1430,6 +1448,7 @@
 
       renderAdminHeader();
       populateSettingsForms();
+      refreshRoutesStatus();
       renderUsersLedger();
       renderActivityLogs();
       updateTelemetryKpis();
@@ -2001,6 +2020,8 @@
     $('s-nat64-on').checked = Boolean(s.enableNAT64);
     $('s-nat64').value = linesToText(s.nat64Prefixes);
     $('s-chain').value = s.chainProxy || '';
+    if ($('s-chain-vpc')) $('s-chain-vpc').checked = Boolean(s.chainViaVpc);
+    if ($('s-chain-vpc-host')) $('s-chain-vpc-host').value = s.chainVpcHost || '';
     hydrateCloadyFields(s.chainProxy || '');
     var deployMode = (s.outboundDeployMode === 'vps' || (!s.outboundDeployMode && String(s.chainProxy || '').trim())) ? 'vps' : 'standalone';
     setOutboundDeployMode(deployMode);
@@ -2095,6 +2116,8 @@
       })(),
       chainMode: 'primary',
       outboundDeployMode: _outboundDeployMode,
+      chainViaVpc: _outboundDeployMode === 'vps' && $('s-chain-vpc') ? Boolean($('s-chain-vpc').checked) : false,
+      chainVpcHost: $('s-chain-vpc-host') ? $('s-chain-vpc-host').value.trim() : '',
 
       enableTgProxy: $('s-tgproxy') ? $('s-tgproxy').checked : true,
       tgProxySecret: $('s-tgsecret') ? $('s-tgsecret').value.trim() : '',
@@ -2460,14 +2483,35 @@
   function syncChainModeUI() {
     var badge = $('chain-mode-badge');
     var gBadge = $('chain-gaming-badge');
+    var vpcBadge = $('vpc-bind-badge');
+    var vpcHostWrap = $('vps-vpc-host-wrap');
     var isVps = _outboundDeployMode === 'vps';
+    var vpcOn = Boolean(isVps && $('s-chain-vpc') && $('s-chain-vpc').checked);
     var chainVal = ($('s-chain') && isVps) ? $('s-chain').value.trim() : '';
     var gamingOn = Boolean($('s-gaming-preset') && $('s-gaming-preset').checked);
     var isSocks = /^(socks4a?|socks5h?|socks):\/\//i.test(chainVal) || (chainVal && !chainVal.includes('://') && !chainVal.startsWith('{'));
+    if (vpcHostWrap) {
+      vpcHostWrap.hidden = !vpcOn;
+    }
+    if (vpcBadge) {
+      if (STATE.vpcBound === true) {
+        vpcBadge.className = 'badge ok';
+        vpcBadge.textContent = 'VPC: TERIKAT (NL_VPC)';
+      } else if (STATE.vpcBound === false) {
+        vpcBadge.className = vpcOn ? 'badge bad' : 'badge';
+        vpcBadge.textContent = 'VPC: TIDAK TERIKAT';
+      } else {
+        vpcBadge.className = 'badge';
+        vpcBadge.textContent = 'VPC: CHECKING';
+      }
+    }
     if (badge) {
       if (!isVps) {
         badge.className = 'badge';
         badge.textContent = 'STANDALONE · Direct -> ProxyIP -> NAT64 (Chain Nonaktif)';
+      } else if (chainVal && vpcOn) {
+        badge.className = STATE.vpcBound === false ? 'badge bad' : 'badge ok';
+        badge.textContent = 'MODE +VPS (VPC) · UTAMA · ANTI-BOCOR (Tunnel Only — 0 Port Publik)';
       } else if (chainVal) {
         badge.className = 'badge ok';
         badge.textContent = 'MODE +VPS · UTAMA · ANTI-BOCOR (Chain Only — Tanpa Fallback Direct)';
@@ -2483,6 +2527,25 @@
       } else {
         gBadge.style.display = 'none';
       }
+    }
+  }
+
+  var _routesFetching = false;
+  async function refreshRoutesStatus() {
+    if (_routesFetching || STATE.mode !== 'admin') return;
+    _routesFetching = true;
+    try {
+      var r = await api('/api/routes', 'GET');
+      STATE.vpcBound = Boolean(r && r.vpcBound);
+      if (r && r.telemetry) {
+        STATE.routeTelemetry = r.telemetry;
+        renderRouteTelemetryUI(STATE.routeTelemetry);
+      }
+      syncChainModeUI();
+    } catch (e) {
+      /* ignore transient route status fetch errors */
+    } finally {
+      _routesFetching = false;
     }
   }
 
@@ -2516,6 +2579,9 @@
   if ($('s-chain')) {
     $('s-chain').addEventListener('input', syncChainModeUI);
   }
+  if ($('s-chain-vpc')) {
+    $('s-chain-vpc').addEventListener('change', syncChainModeUI);
+  }
   if ($('s-gaming-preset')) {
     $('s-gaming-preset').addEventListener('change', syncChainModeUI);
   }
@@ -2530,9 +2596,16 @@
       showToast('URL atau config proksi berantai kosong', 'Enter chain proxy URL or config');
       return;
     }
+    var viaVpc = Boolean(_outboundDeployMode === 'vps' && $('s-chain-vpc') && $('s-chain-vpc').checked);
+    var vpcHost = $('s-chain-vpc-host') ? $('s-chain-vpc-host').value.trim() : '';
     if (resultEl) resultEl.textContent = '...';
     try {
-      var r = await api('/api/test-proxyip', 'POST', { target: target, kind: 'chain' });
+      var r = await api('/api/test-proxyip', 'POST', {
+        target: target,
+        kind: 'chain',
+        chainViaVpc: viaVpc,
+        chainVpcHost: vpcHost
+      });
       if (r.ok) {
         var detail = (r.target ? r.target + ' · ' : '') + r.latencyMs + 'ms';
         if (resultEl) resultEl.textContent = 'OK · ' + detail;
