@@ -13,11 +13,13 @@ import {
   isEncryptedCfApiToken,
   isValidUUID,
   randomPassword,
+  randomStrongToken,
   randomToken,
   randomUUID,
   resolveCfApiKeyBytes,
   safeJsonParse,
   sha224Hex,
+  sha256Hex,
 } from './crypto.js';
 
 export const PANEL_BRAND = 'NIGHTLINES';
@@ -102,6 +104,7 @@ export const DEFAULT_SETTINGS = {
   gamingCloudfrontDomain: '',
   gamingUdpOverTcp: true,
   gamingBypassMlbb: true,
+  udpBypassDirect: false,
   tcpKeepAliveIdle: 100,
 
   cleanIPs: ['www.speedtest.net#Speedtest'],
@@ -129,6 +132,7 @@ export const DEFAULT_SETTINGS = {
   upstreamDoH: 'https://1.1.1.1/dns-query',
   remoteDnsMode: 'private-doh',
   directDns: '8.8.8.8',
+  dohDailyLimitPerToken: 2000,
 
   bypassIran: true,
   bypassLAN: true,
@@ -153,6 +157,7 @@ export const DEFAULT_SETTINGS = {
 
   showSubInfoNodes: true,
   subUpdateHours: 12,
+  allowLegacyPressPass: false,
   rootMode: 'panel',
   fallbackDomain: '',
   stealthMode: false,
@@ -175,6 +180,9 @@ let pendingBytesTotal = 0;
 let lastUsageFlushAt = 0;
 
 const loginAttempts = new Map();
+const bucketAttempts = new Map();
+const BUCKET_RATE_WINDOW_MS = 60_000;
+const BUCKET_RATE_MAX = 10;
 let usageActor='';let usageSeq=0,saveTail=Promise.resolve(),memCacheBinding=null;
 const bases=new WeakMap();const diagnostics={writes:0,failures:0,lastError:'',lastWriteAt:0};
 async function documentOf(s, keyBytes = null) {
@@ -346,9 +354,18 @@ const RESERVED_ADMIN_PATHS = new Set([
   '/assets',
   '/tools',
   '/health',
+  '/favicon',
 ]);
 
-export function validateAdminPath(rawPath, wsPath = '/') {
+export function normalizeXhttpPath(rawPath) {
+  let xp = String(rawPath || '').trim().split('?')[0] || '/xhttp';
+  if (!xp.startsWith('/')) xp = '/' + xp;
+  xp = xp.replace(/\/+$/, '') || '/xhttp';
+  if (xp === '/' || RESERVED_ADMIN_PATHS.has(xp.toLowerCase())) xp = '/xhttp';
+  return xp.slice(0, 64);
+}
+
+export function validateAdminPath(rawPath, wsPath = '/', xhttpPath = '/xhttp') {
   if (typeof rawPath !== 'string') {
     return { ok: false, path: '/panel', error: 'adminPath harus berupa string yang diawali "/".' };
   }
@@ -382,6 +399,17 @@ export function validateAdminPath(rawPath, wsPath = '/') {
       };
     }
   }
+  const normXhttp = String(xhttpPath || '/xhttp').trim().split('?')[0];
+  if (normXhttp && normXhttp !== '/') {
+    const xhttpFirstSeg = '/' + normXhttp.replace(/^\/+/, '').split('/')[0].toLowerCase();
+    if (low === normXhttp.toLowerCase() || low === xhttpFirstSeg) {
+      return {
+        ok: false,
+        path: '/panel',
+        error: `adminPath "${trimmed}" bentrok dengan rute XHTTP "${normXhttp}".`,
+      };
+    }
+  }
   return { ok: true, path: trimmed };
 }
 
@@ -402,10 +430,10 @@ export function sanitizeSettings(patch = {}, current = DEFAULT_SETTINGS) {
 
   for (const boolKey of [
     'enableVless', 'enableVmess', 'enableTrojan', 'enableXhttp', 'killSwitch', 'enableHttpPorts', 'enableECH',
-    'gamingPreset', 'gamingUdpOverTcp', 'gamingBypassMlbb',
+    'gamingPreset', 'gamingUdpOverTcp', 'gamingBypassMlbb', 'udpBypassDirect',
     'enableNAT64', 'enableTgProxy', 'enableFragment', 'enableNoise', 'bypassIran', 'bypassLAN',
     'bypassChina', 'bypassRussia', 'blockQuic', 'blockAds', 'blockAdult',
-    'sanctionBypass', 'stealthMode',
+    'sanctionBypass', 'stealthMode', 'allowLegacyPressPass',
   ]) {
     if (typeof safePatch[boolKey] === 'boolean') next[boolKey] = safePatch[boolKey];
   }
@@ -461,11 +489,7 @@ export function sanitizeSettings(patch = {}, current = DEFAULT_SETTINGS) {
   }
 
   if (typeof safePatch.xhttpPath === 'string') {
-    let xp = safePatch.xhttpPath.trim().split('?')[0] || '/xhttp';
-    if (!xp.startsWith('/')) xp = '/' + xp;
-    xp = xp.replace(/\/+$/, '') || '/xhttp';
-    if (xp === '/' || RESERVED_ADMIN_PATHS.has(xp.toLowerCase())) xp = '/xhttp';
-    next.xhttpPath = xp.slice(0, 64);
+    next.xhttpPath = normalizeXhttpPath(safePatch.xhttpPath);
   }
   if (typeof safePatch.xhttpMode === 'string' && ['auto', 'stream-one', 'packet-up'].includes(safePatch.xhttpMode)) {
     next.xhttpMode = safePatch.xhttpMode;
@@ -609,6 +633,10 @@ export function sanitizeSettings(patch = {}, current = DEFAULT_SETTINGS) {
   if (typeof safePatch.directDns === 'string' && safePatch.directDns.trim()) {
     next.directDns = safePatch.directDns.trim().slice(0, 64);
   }
+  if (safePatch.dohDailyLimitPerToken !== undefined) {
+    const dl = Math.round(Number(safePatch.dohDailyLimitPerToken));
+    if (Number.isFinite(dl)) next.dohDailyLimitPerToken = Math.max(50, Math.min(10000, dl));
+  }
 
   if (safePatch.subUpdateHours !== undefined) {
     next.subUpdateHours = Math.max(1, Math.min(72, Number(safePatch.subUpdateHours) || 6));
@@ -626,10 +654,10 @@ export function sanitizeSettings(patch = {}, current = DEFAULT_SETTINGS) {
       .slice(0, 120);
   }
   if (typeof safePatch.adminPath === 'string') {
-    const check = validateAdminPath(safePatch.adminPath, next.wsPath);
+    const check = validateAdminPath(safePatch.adminPath, next.wsPath, next.xhttpPath);
     if (check.ok) next.adminPath = check.path;
   }
-  if (!validateAdminPath(next.adminPath, next.wsPath).ok) {
+  if (!validateAdminPath(next.adminPath, next.wsPath, next.xhttpPath).ok) {
     next.adminPath = '/panel';
   }
 
@@ -647,7 +675,7 @@ export function normalizeUser(raw = {}, trustExistingHash = false) {
       ? safe.trojanHash
       : sha224Hex(trojanPassword);
 
-  const subToken = String(safe.subToken || '').trim().replace(/[^a-zA-Z0-9_-]/g, '') || randomToken(16);
+  const subToken = String(safe.subToken || '').trim().replace(/[^a-zA-Z0-9_-]/g, '') || randomStrongToken(24);
   const expiryDays = Math.max(0, Number.isFinite(Number(safe.expiryDays)) ? Number(safe.expiryDays) : 0);
   const startOnFirstUse = Boolean(safe.startOnFirstUse);
   let expiresAt = Math.max(0, Number.isFinite(Number(safe.expiresAt)) ? Number(safe.expiresAt) : 0);
@@ -659,16 +687,37 @@ export function normalizeUser(raw = {}, trustExistingHash = false) {
   }
 
   const safeNum = (v) => Math.max(0, Number.isFinite(Number(v)) ? Number(v) : 0);
+  const revoked = Boolean(safe.revoked);
+  const revokedAt = revoked ? (safeNum(safe.revokedAt) || now) : 0;
+  let pressPass = null;
+  if (!revoked && safe.pressPass && typeof safe.pressPass === 'object') {
+    const ppHash = String(safe.pressPass.hash || '').trim().toLowerCase();
+    const ppExp = safeNum(safe.pressPass.expiresAt);
+    if (/^[0-9a-f]{64}$/.test(ppHash) && ppExp > 0) {
+      const ppNonce = String(safe.pressPass.useNonce || '').trim().slice(0, 32);
+      pressPass = {
+        hash: ppHash,
+        issuedAt: safeNum(safe.pressPass.issuedAt) || now,
+        expiresAt: ppExp,
+        maxUses: Math.max(1, Math.min(5, Math.round(Number(safe.pressPass.maxUses) || 1))),
+        uses: safeNum(safe.pressPass.uses),
+        ...(ppNonce ? { useNonce: ppNonce } : {}),
+      };
+    }
+  }
 
   return {
     id: String(safe.id || '').trim() || `u_${randomToken(10)}`,
     name: String(safe.name || '').trim().slice(0, 48) || 'Pengguna 1',
     note: String(safe.note || '').trim().slice(0, 160),
-    enabled: safe.enabled !== false,
+    enabled: revoked ? false : safe.enabled !== false,
+    revoked,
+    revokedAt,
     uuid,
     trojanPassword,
     trojanHash,
     subToken,
+    pressPass,
     trafficLimitGB: safeNum(safe.trafficLimitGB),
     usedUpBytes: safeNum(safe.usedUpBytes),
     usedDownBytes: safeNum(safe.usedDownBytes),
@@ -712,7 +761,8 @@ export function evaluateUserStatus(user, now = Date.now()) {
   }
 
   let status = 'active';
-  if (!user.enabled) status = 'paused';
+  if (user.revoked) status = 'revoked';
+  else if (!user.enabled) status = 'paused';
   else if (effectiveExpiresAt > 0 && now > effectiveExpiresAt) status = 'expired';
   else if (limitBytes > 0 && usedBytes >= limitBytes) status = 'quota';
 
@@ -739,6 +789,8 @@ export function enrichUserView(user, now = Date.now()) {
   const st = evaluateUserStatus(user, now);
   return {
     ...(user || {}),
+    revoked: Boolean(user?.revoked),
+    revokedAt: Number(user?.revokedAt) || 0,
     usedUpBytes: st.usedUpBytes,
     usedDownBytes: st.usedDownBytes,
     usedBytes: st.usedBytes,
@@ -1158,7 +1210,7 @@ export async function initializePanelState(env, { password, firstUserName, prefe
     note: 'Akun default admin',
     uuid: initialUuid,
     trojanPassword: randomPassword(14),
-    subToken: randomToken(16),
+    subToken: randomStrongToken(24),
   });
 
   const proxyRaw = String(env?.PROXYIP || env?.PROXY_IP || '').trim();
@@ -1182,7 +1234,10 @@ export async function initializePanelState(env, { password, firstUserName, prefe
 
 export function appendLog(state, event, detail = '') {
   if (!state || typeof state !== 'object') return;
-  const entry = { ts: Date.now(), event: String(event || 'info'), detail: String(detail || '').slice(0, 140) };
+  const safeDetail = String(detail || '')
+    .replace(/\/(sub\/pass|sub|dns-query)\/[A-Za-z0-9_-]{8,}/g, '/$1/[redacted]')
+    .slice(0, 140);
+  const entry = { ts: Date.now(), event: String(event || 'info'), detail: safeDetail };
   state.logs = [entry, ...(Array.isArray(state.logs) ? state.logs : [])].slice(0, 40);
 }
 
@@ -1283,19 +1338,63 @@ export function clearLoginFailures(ip) {
   loginAttempts.delete(String(ip || 'unknown'));
 }
 
-export async function checkNativeLoginRateLimit(env, ip) {
+export function clearBucketRateLimits() {
+  bucketAttempts.clear();
+}
+
+function checkInMemoryBucketRateLimit(cleanBucket, ip, retrySec = 60) {
+  const now = Date.now();
+  const rateKey = `${cleanBucket}:${sha224Hex(String(ip || 'unknown')).slice(0, 24)}`;
+  if (bucketAttempts.size >= MAX_MAP_SIZE && !bucketAttempts.has(rateKey)) {
+    for (const [k, v] of bucketAttempts.entries()) {
+      if (now - v.windowStart >= BUCKET_RATE_WINDOW_MS) bucketAttempts.delete(k);
+      if (bucketAttempts.size < MAX_MAP_SIZE / 2) break;
+    }
+    if (bucketAttempts.size >= MAX_MAP_SIZE) {
+      const oldest = bucketAttempts.keys().next().value;
+      if (oldest !== undefined) bucketAttempts.delete(oldest);
+    }
+  }
+  const prev = bucketAttempts.get(rateKey);
+  if (!prev || now - prev.windowStart >= BUCKET_RATE_WINDOW_MS) {
+    bucketAttempts.set(rateKey, { windowStart: now, count: 1 });
+    return { allowed: true, source: 'memory_bucket' };
+  }
+  prev.count += 1;
+  bucketAttempts.set(rateKey, prev);
+  if (prev.count > BUCKET_RATE_MAX) {
+    const waitSec = Math.max(1, Math.ceil((prev.windowStart + BUCKET_RATE_WINDOW_MS - now) / 1000));
+    return { allowed: false, retrySec: Math.max(1, Math.min(retrySec, waitSec)), source: 'memory_bucket' };
+  }
+  return { allowed: true, source: 'memory_bucket' };
+}
+
+export async function checkNativeRateLimit(env, bucket, ip, retrySec = 60) {
+  const cleanBucket = String(bucket || 'req').replace(/[^a-z0-9_-]/gi, '').slice(0, 16) || 'req';
   if (hasRateLimiter(env)) {
     try {
-      const rateKey = 'login:' + sha224Hex(String(ip || 'unknown')).slice(0, 24);
+      const rateKey = `${cleanBucket}:${sha224Hex(String(ip || 'unknown')).slice(0, 24)}`;
       const outcome = await env.RATE_LIMITER.limit({ key: rateKey });
       if (outcome && outcome.success === false) {
-        return { allowed: false, retrySec: 60, source: 'rate_limiter' };
+        return { allowed: false, retrySec, source: 'rate_limiter' };
       }
       return { allowed: true, source: 'rate_limiter' };
     } catch {
-      /* Fail-safe: fall back to DO / isolate memory rate limiter if native binding throws */
+      /* Fail-safe: fall back to isolate memory rate limiter if native binding throws */
+      if (cleanBucket === 'login') {
+        const fallback = checkLoginRateLimit(ip);
+        return { ...fallback, source: 'memory' };
+      }
+      return checkInMemoryBucketRateLimit(cleanBucket, ip, retrySec);
     }
   }
-  const fallback = checkLoginRateLimit(ip);
-  return { ...fallback, source: 'memory' };
+  if (cleanBucket === 'login') {
+    const fallback = checkLoginRateLimit(ip);
+    return { ...fallback, source: 'memory' };
+  }
+  return checkInMemoryBucketRateLimit(cleanBucket, ip, retrySec);
+}
+
+export async function checkNativeLoginRateLimit(env, ip) {
+  return checkNativeRateLimit(env, 'login', ip, 60);
 }

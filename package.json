@@ -1,6 +1,6 @@
 {
   "name": "nightlines",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Serverless multi-protocol proxy panel (VLESS WS/XHTTP, VMess AEAD, Trojan, Private DoH, Telegram Web Proxy) for Cloudflare Workers & Pages.",
   "scripts": {
     "build": "node scripts/build.mjs && node scripts/build-installer.mjs",

@@ -27,13 +27,16 @@ import {
 } from '../../src/core/sub.js';
 import {
   ADAPTIVE_STAGE_TIMEOUTS,
+  DOH_DEFAULT_DAILY_LIMIT,
   GAMING_HEDGED_DIAL_DELAY_MS,
   HEDGED_DIAL_DELAY_MS,
   buildOutboundRoutePlan,
+  checkAndRecordDoHQuota,
   clearOutboundHealthCache,
   getDoHCacheStats,
   handlePrivateDoH,
   handleTunnelWS,
+  resetDoHQuotaStats,
   startTcpSession,
 } from '../../src/core/protocols.js';
 
@@ -393,7 +396,31 @@ function makeMockKV(initial = {}) {
   const rawLinks = await subRes.text();
   assert(rawLinks.includes('ed%3D2560') || rawLinks.includes('ed=2560'), 'Raw URI links must carry ?ed=2560');
 
-  console.log('PASS [1/7] MLBB split-routing bypass (Xray/Sing-box/Clash + fake-ip-filter), gamingPreset OFF guard, subUpdateHours=12 & ?ed=2560 verified');
+  // 1d. udpBypassDirect default false + wiring & blockQuic/DNS precedence across Xray/Sing-box/Clash
+  assert.equal(DEFAULT_SETTINGS.udpBypassDirect, false, 'udpBypassDirect default must be false');
+  assert(!xrayOn.routing.rules.some((r) => r.network === 'udp' && r.port === '1-52,54-65535'), 'Xray must NOT emit udpBypassDirect when false');
+  assert(!singOn.route.rules.some((r) => r.network === 'udp' && r.outbound === 'direct'), 'Sing-box must NOT emit udpBypassDirect when false');
+  assert(!clashOn.includes('AND,((NETWORK,UDP),(NOT,((DST-PORT,53)))),DIRECT'), 'Clash must NOT emit udpBypassDirect when false');
+
+  const udpBypassOn = sanitizeSettings({ udpBypassDirect: true, blockQuic: true });
+  const xrayUdp = buildXrayConfigs(user, udpBypassOn, host)[0];
+  const xrayQuicIdx = xrayUdp.routing.rules.findIndex((r) => r.network === 'udp' && r.port === '443' && r.outboundTag === 'block');
+  const xrayUdpIdx = xrayUdp.routing.rules.findIndex((r) => r.network === 'udp' && r.port === '1-52,54-65535' && r.outboundTag === 'direct');
+  assert(xrayQuicIdx >= 0 && xrayUdpIdx > xrayQuicIdx, 'Xray udpBypassDirect must appear after blockQuic rule and exclude port 53');
+
+  const singUdp = buildSingboxConfig(user, udpBypassOn, host);
+  const singDnsIdx = singUdp.route.rules.findIndex((r) => r.protocol === 'dns' && r.outbound === 'dns-out');
+  const singQuicIdx = singUdp.route.rules.findIndex((r) => r.network === 'udp' && r.port === 443 && r.outbound === 'block');
+  const singUdpIdx = singUdp.route.rules.findIndex((r) => r.network === 'udp' && Array.isArray(r.port_range) && r.port_range.includes('1:52') && r.port_range.includes('54:65535') && r.outbound === 'direct');
+  assert(singDnsIdx === 0 && singQuicIdx > singDnsIdx && singUdpIdx > singQuicIdx, 'Sing-box udpBypassDirect must come after dns-out and blockQuic and exclude port 53');
+
+  const clashUdp = buildClashYaml(user, udpBypassOn, host);
+  const clashQuicPos = clashUdp.indexOf('- AND,((NETWORK,UDP),(DST-PORT,443)),REJECT');
+  const clashUdpPos = clashUdp.indexOf('- AND,((NETWORK,UDP),(NOT,((DST-PORT,53)))),DIRECT');
+  const clashMatchPos = clashUdp.indexOf('- MATCH,NIGHTLINES');
+  assert(clashQuicPos > 0 && clashUdpPos > clashQuicPos && clashMatchPos > clashUdpPos, 'Clash udpBypassDirect must sit between blockQuic and MATCH');
+
+  console.log('PASS [1/7] MLBB split-routing bypass (Xray/Sing-box/Clash + fake-ip-filter), udpBypassDirect, gamingPreset OFF guard, subUpdateHours=12 & ?ed=2560 verified');
 }
 
 // ============================================================================
@@ -966,7 +993,164 @@ function makeMockKV(initial = {}) {
   assert(appJs.includes("$('s-ed')) $('s-ed').value = '2560'"), 'MLBB gaming preset button must set #s-ed to 2560');
   assert(appJs.includes("$('ww-preset').value = 'gaming'"), 'WARP UDP MLBB button must select gaming preset');
 
-  console.log('PASS [7/7] KV 10m coalesced flush + micro-flush guard (16 KiB / 3 conns) + UI #s-ed=2560 & WARP MLBB wiring verified');
+  console.log('PASS [7/8] KV 10m coalesced flush + micro-flush guard (16 KiB / 3 conns) + UI #s-ed=2560 & WARP MLBB wiring verified');
 }
 
-console.log('ALL 7/7 NIGHTLINES v1.0.0 FEATURE TESTS PASSED.');
+// ============================================================================
+// TEST 8: Nightlines 1.3.0 P3 — Private DoH Limited-Usage Scope,
+//         Streaming Size Bounds, & Per-Token Daily/Burst Quotas
+// ============================================================================
+{
+  resetDoHQuotaStats();
+  const baseNow = Date.UTC(2026, 11, 3, 10, 0, 0);
+  for (let i = 0; i < 50; i++) {
+    const q = checkAndRecordDoHQuota('tok-daily', { dailyLimit: 50, burstPerMin: 200, now: baseNow + i });
+    assert.equal(q.allowed, true);
+  }
+  const overDaily = checkAndRecordDoHQuota('tok-daily', { dailyLimit: 50, burstPerMin: 200, now: baseNow + 60 });
+  assert.equal(overDaily.allowed, false);
+  assert.equal(overDaily.reason, 'daily_quota');
+  assert.equal(overDaily.limit, 50);
+
+  // Next UTC day resets daily counter
+  const nextDay = checkAndRecordDoHQuota('tok-daily', { dailyLimit: 50, burstPerMin: 200, now: baseNow + 86_400_000 });
+  assert.equal(nextDay.allowed, true);
+  assert.equal(nextDay.used, 1);
+
+  // Per-minute burst limit enforcement
+  for (let i = 0; i < 10; i++) {
+    const b = checkAndRecordDoHQuota('tok-burst', { dailyLimit: 2000, burstPerMin: 10, now: baseNow + i });
+    assert.equal(b.allowed, true);
+  }
+  const overBurst = checkAndRecordDoHQuota('tok-burst', { dailyLimit: 2000, burstPerMin: 10, now: baseNow + 15 });
+  assert.equal(overBurst.allowed, false);
+  assert.equal(overBurst.reason, 'burst_limit');
+
+  // Streaming POST oversize without Content-Length must abort at >4096 bytes with 413
+  const bigStream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(2500));
+      controller.enqueue(new Uint8Array(2000));
+      controller.close();
+    },
+  });
+  const bigPostRes = await handlePrivateDoH(
+    new Request('https://edge.test/dns-query/tok', {
+      method: 'POST',
+      headers: { 'content-type': 'application/dns-message' },
+      body: bigStream,
+      duplex: 'half',
+    }),
+    'https://1.1.1.1/dns-query'
+  );
+  assert.equal(bigPostRes.status, 413);
+  assert.equal(bigPostRes.headers.get('x-nightlines-doh-scope'), 'limited-client-only');
+
+  const tinyPostRes = await handlePrivateDoH(
+    new Request('https://edge.test/dns-query/tok', {
+      method: 'POST',
+      headers: { 'content-type': 'application/dns-message' },
+      body: new Uint8Array(6),
+    }),
+    'https://1.1.1.1/dns-query'
+  );
+  assert.equal(tinyPostRes.status, 400);
+
+  const badTypeRes = await handlePrivateDoH(
+    new Request('https://edge.test/dns-query/tok?name=example.com&type=99999'),
+    'https://1.1.1.1/dns-query'
+  );
+  assert.equal(badTypeRes.status, 400);
+
+  // HTML DoH guide includes limited-usage warning + security headers
+  const prevFetchDoh = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const urlStr = typeof input === 'string' ? input : input.url;
+    if (urlStr.includes('cloudflare-dns.com')) {
+      return new Response(JSON.stringify({ Status: 0, Answer: [{ type: 1, data: '93.184.216.34' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/dns-json' },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${urlStr}`);
+  };
+  try {
+    const guideRes = await handlePrivateDoH(new Request('https://edge.test/dns-query/tok'), 'https://1.1.1.1/dns-query', {
+      dailyLimit: 500,
+      quotaInfo: { used: 1, limit: 500 },
+    });
+    assert.equal(guideRes.status, 200);
+    assert.equal(guideRes.headers.get('x-nightlines-doh-scope'), 'limited-client-only');
+    assert.equal(guideRes.headers.get('x-nightlines-doh-quota'), '1/500');
+    assert.equal(guideRes.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
+    assert(guideRes.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
+    const guideHtml = await guideRes.text();
+    assert(guideHtml.includes('NOT WHOLE-HOME DNS') && guideHtml.includes('500/hari'));
+
+    // Full worker integration: UUID rejected on /dns-query/, 50 queries allowed, 51st -> 429 + NL_ANALYTICS
+    const workerMod = await import('../../worker-single-file.js');
+    const fetchWorker = workerMod.default.fetch;
+    const analyticsEvents = [];
+    const envDoh = {
+      KV: makeMockKV(),
+      NL_ANALYTICS: { writeDataPoint(pt) { analyticsEvents.push(pt); } },
+    };
+    const ctxDoh = { waitUntil() {} };
+    const ORIGIN = 'https://doh-p3.example';
+    const setupRes = await fetchWorker(
+      new Request(`${ORIGIN}/api/setup`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin' },
+        body: JSON.stringify({ password: 'DohP3Password2026!', firstUserName: 'DohAdmin', preferredUuid: DUMMY_UUID }),
+      }),
+      envDoh,
+      ctxDoh
+    );
+    assert.equal(setupRes.status, 200);
+    const cookieDoh = (setupRes.headers.get('set-cookie') || '').split(';')[0];
+    const setupJson = await setupRes.json();
+    const dohSubTok = setupJson.users[0].subToken;
+
+    // Raw VLESS UUID must NOT work as DoH token
+    const uuidDohRes = await fetchWorker(new Request(`${ORIGIN}/dns-query/${DUMMY_UUID}?name=example.com`), envDoh, ctxDoh);
+    assert.equal(uuidDohRes.status, 403);
+
+    // Unsupported method -> 405
+    const putDohRes = await fetchWorker(new Request(`${ORIGIN}/dns-query/${dohSubTok}`, { method: 'PUT' }), envDoh, ctxDoh);
+    assert.equal(putDohRes.status, 405);
+
+    // Configure daily limit = 50
+    const setDohRes = await fetchWorker(
+      new Request(`${ORIGIN}/api/settings`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieDoh },
+        body: JSON.stringify({ dohDailyLimitPerToken: 50 }),
+      }),
+      envDoh,
+      ctxDoh
+    );
+    assert.equal(setDohRes.status, 200);
+    assert.equal((await setDohRes.json()).settings.dohDailyLimitPerToken, 50);
+
+    for (let i = 1; i <= 50; i++) {
+      const r = await fetchWorker(new Request(`${ORIGIN}/dns-query/${dohSubTok}?name=example.com&type=A`), envDoh, ctxDoh);
+      assert.equal(r.status, 200, `DoH query ${i}/50 must succeed`);
+      assert.equal(r.headers.get('x-nightlines-doh-scope'), 'limited-client-only');
+      assert.equal(r.headers.get('x-nightlines-doh-quota'), `${i}/50`);
+    }
+    const overRes = await fetchWorker(new Request(`${ORIGIN}/dns-query/${dohSubTok}?name=example.com&type=A`), envDoh, ctxDoh);
+    assert.equal(overRes.status, 429);
+    assert.equal(overRes.headers.get('x-nightlines-doh-scope'), 'limited-client-only');
+    assert.equal(overRes.headers.get('x-nightlines-doh-quota'), '50/50');
+    assert.equal(overRes.headers.get('x-nightlines-doh-limit-reason'), 'daily_quota');
+    assert(Number(overRes.headers.get('retry-after')) >= 60);
+    assert(analyticsEvents.some((e) => e?.blobs?.[5] === 'doh_daily_quota'), 'Daily DoH quota block must emit NL_ANALYTICS');
+    assert.equal(DOH_DEFAULT_DAILY_LIMIT, 2000);
+  } finally {
+    globalThis.fetch = prevFetchDoh;
+  }
+
+  console.log('PASS [8/8] Private DoH limited-use headers, streaming size bounds, UUID rejection, and per-token daily/burst quotas verified');
+}
+
+console.log('ALL 8/8 NIGHTLINES v1.3.0 GAMING & LIMITED PRIVATE DoH TESTS PASSED.');

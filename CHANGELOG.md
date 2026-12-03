@@ -4,6 +4,23 @@ Semua perubahan penting pada proyek Nightlines dicatat di berkas ini.
 
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/) dan [Semantic Versioning](https://semver.org/).
 
+## [1.3.0] - 2026-12-03
+
+### Ditambahkan / Diperkuat (Hardening P1)
+- **Native Workers Rate Limiting (`[[ratelimits]]`):** Binding `RATE_LIMITER` (`limit = 10`, `period = 60`, Free-tier eligible) diaktifkan di `wrangler.toml` dan `config/wrangler.central.toml`, dengan helper `checkNativeRateLimit` yang melindungi `/api/login`, `/api/setup`, token DoH tidak valid (`/dns-query/`), dan `/sub/` (tetap fallback aman bila binding tidak tersedia).
+- **Penguatan Mode Stealth & `adminPath`:** `validateAdminPath` menolak bentrok dengan `xhttpPath` serta `/favicon`; `PUT /api/settings` menolak aktivasi `stealthMode: true` dengan `adminPath === '/panel'`; `/panel` mengembalikan decoy saat `adminPath` rahasia aktif dan belum terautentikasi; endpoint TG Bridge (`?bridge=`, `/api/v1/session`) serta token DoH/Sub gagal dilindungi decoy Stealth.
+- **Direct Bypass UDP Non-DNS (`udpBypassDirect`):** Setting baru (default `false`) tersambung ke generator konfigurasi Xray JSON, Sing-box JSON, dan Clash/Mihomo YAML (menjaga prioritas `blockQuic` dan isolasi DNS port 53) serta toggle UI `#s-udp-bypass-direct` dan status `GET /api/routes`.
+- **Visibilitas Pin Ed25519:** Payload admin memaparkan `signaturePinned` dan `signaturePinSource` dari kunci publik rilis default (`DEFAULT_RELEASE_PUBLIC_KEY`).
+
+### Ditambahkan / Diperkuat (Observabilitas & Ops P2)
+- **Observabilitas Worker (`NL_ANALYTICS`):** Binding `[[analytics_engine_datasets]]` (`nightlines_metrics`) + kartu ringkas `#obs-summary-card` dan ringkasan `observability` di API `/api/bootstrap` & `/api/routes`.
+- **Skrip & Panduan Operasional (`tools/ops/`, `docs/OPS_OBSERVABILITY_BACKUP.md`):** Pemantauan OCI + Telegram, watchdog Oracle AMD ringan, dan backup 3-2-1 terenkripsi AES-256-GCM.
+
+### Ditambahkan / Diperkuat (Hardening P3)
+- **Generator Langganan Multi-Klien yang Diperkeras:** Token langganan 192-bit (`randomStrongToken`), pencocokan `timingSafeEqualStr`, fitur cabut/pulihkan pelanggan (`action: revoke|unrevoke`) dengan rotasi token otomatis, header keamanan (`no-store`, `nosniff`, `no-referrer`, `noindex`), fallback rate limit per-IP (`bucketAttempts`), dan redaksi token pada log aktivitas.
+- **Press Pass (`/sub/<token>` & `/sub/pass/<token>`) yang Diperkeras:** Kunjungan browser `/sub/<token>` hanya menampilkan kartu status tanpa UUID/sandi Trojan/URL DoH secara bawaan (`allowLegacyPressPass: false`), sementara kartu penuh diterbitkan lewat tautan sementara sekali pakai/berbatas waktu `/sub/pass/<token>` (disimpan sebagai hash SHA-256) dengan CSP ketat dan `no-store`.
+- **Private DoH Pemakaian Terbatas:** `/dns-query/<token>` menolak UUID mentah, membatasi muatan streaming 4 KiB (`readBoundedBytes`), memvalidasi parameter DNS (`?dns=`, `?name=`, `?type=`), menegakkan kuota harian & burst per token (`dohDailyLimitPerToken`, bawaan 2.000/hari & 120/menit), serta menampilkan peringatan bukan untuk DNS seluruh rumah/router.
+
 ## [1.2.0] - 2026-12-03
 
 ### Ditambahkan

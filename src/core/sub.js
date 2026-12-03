@@ -534,7 +534,7 @@ export function buildUriLines(userView, settings, requestHost) {
 
 export function resolveRemoteDoHUrl(user, settings, requestHost) {
   if (settings.remoteDnsMode === 'private-doh') {
-    return `https://${requestHost}/dns-query/${user.subToken}`;
+    return `https://${requestHost}/dns-query/${encodeURIComponent(user.subToken)}`;
   }
   if (settings.remoteDnsMode === 'google') return 'https://dns.google/dns-query';
   if (settings.remoteDnsMode === 'quad9') return 'https://dns.quad9.net/dns-query';
@@ -706,6 +706,14 @@ export function buildXrayConfigs(userView, settings, requestHost) {
         outboundTag: 'direct',
       });
     }
+    if (settings.udpBypassDirect) {
+      rules.push({
+        type: 'field',
+        network: 'udp',
+        port: '1-52,54-65535',
+        outboundTag: 'direct',
+      });
+    }
     const directIps = [];
     if (settings.bypassIran) directIps.push('geoip:ir');
     if (settings.bypassChina) directIps.push('geoip:cn');
@@ -851,6 +859,9 @@ export function buildSingboxConfig(userView, settings, requestHost) {
   }
   if (directSuffixes.length) {
     routeRules.push({ domain_suffix: directSuffixes, outbound: 'direct' });
+  }
+  if (settings.udpBypassDirect) {
+    routeRules.push({ network: 'udp', port_range: ['1:52', '54:65535'], outbound: 'direct' });
   }
 
   return {
@@ -1054,6 +1065,9 @@ export function buildClashYaml(userView, settings, requestHost) {
   }
   if (settings.bypassChina) rules.push('  - GEOIP,CN,DIRECT,no-resolve');
   if (settings.bypassRussia) rules.push('  - GEOIP,RU,DIRECT,no-resolve');
+  if (settings.udpBypassDirect) {
+    rules.push('  - AND,((NETWORK,UDP),(NOT,((DST-PORT,53)))),DIRECT');
+  }
   rules.push('  - MATCH,NIGHTLINES');
 
   return [
@@ -1120,7 +1134,7 @@ export function buildSubscriptionHeaders(userView, settings, requestHost) {
   const announceB64 = utf8ToBase64(FREE_NOTICE_FULL);
   const expSec = userView.effectiveExpiresAt > 0 ? Math.floor(userView.effectiveExpiresAt / 1000) : 0;
   return {
-    'cache-control': 'no-store, no-cache, must-revalidate',
+    'cache-control': 'no-store, no-cache, must-revalidate, private',
     'profile-title': `base64:${titleB64}`,
     'announce': `base64:${announceB64}`,
     'profile-update-interval': String(settings.subUpdateHours || 6),
@@ -1128,6 +1142,9 @@ export function buildSubscriptionHeaders(userView, settings, requestHost) {
     'profile-web-page-url': `https://${requestHost}/sub/${encodeURIComponent(userView.subToken)}`,
     'access-control-allow-origin': '*',
     'access-control-expose-headers':'profile-title, subscription-userinfo, profile-update-interval',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+    'x-robots-tag': 'noindex, nofollow, noarchive',
   };
 }
 
@@ -1223,7 +1240,7 @@ export function buildAutomaticXray(user,settings,requestHost){
   return [config];
 }
 
-export function serveSubscription(request, user, settings = {}, assets = {}) {
+export function serveSubscription(request, user, settings = {}, assets = {}, options = {}) {
   try {
     const url = new URL(request.url);
     const requestHost = url.host || 'localhost';
@@ -1236,23 +1253,55 @@ export function serveSubscription(request, user, settings = {}, assets = {}) {
       : (echParam === '0' || echParam === 'off' || echParam === 'false' ? { ...withTransport, enableECH: false } : withTransport);
     const safeSettings = connectionProfile(withEch, url.searchParams.get('profile'));
     const userView = enrichUserView(user);
+    if (userView.status === 'revoked') {
+      return new Response(
+        JSON.stringify({ ok: false, error: 'Tautan langganan tidak valid, kedaluwarsa, atau telah dicabut.' }),
+        {
+          status: 404,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'no-store, private',
+            'x-content-type-options': 'nosniff',
+          },
+        }
+      );
+    }
     const headers = buildSubscriptionHeaders(userView, safeSettings, requestHost);
     const fmt = detectSubscriptionFormat(request);
 
     if(url.searchParams.get('profile')==='auto'&&fmt!=='xray')return new Response('Pilihan otomatis hanya didukung dengan format=xray dan konfigurasi JSON lengkap.',{status:400,headers:{...headers,'content-type':'text/plain; charset=utf-8'}});
 
     if (fmt === 'html') {
-      const html = renderSubscriberPressPass(userView, safeSettings, requestHost, assets);
+      const htmlHeaders = {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store, no-cache, must-revalidate, private',
+        'referrer-policy': 'no-referrer',
+        'x-frame-options': 'DENY',
+        'x-content-type-options': 'nosniff',
+        'x-robots-tag': 'noindex, nofollow, noarchive',
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      };
+      const pressPassAllowed =
+        userView.status === 'active' &&
+        (options?.pressPassMode === true || safeSettings.allowLegacyPressPass === true);
+      const html = pressPassAllowed
+        ? renderSubscriberPressPass(userView, safeSettings, requestHost, assets, {
+            pressPassMeta: options?.pressPassMeta || null,
+          })
+        : renderRestrictedPressPassPage(userView, safeSettings, assets);
       return new Response(html, {
         status: 200,
-        headers: {
-          ...headers,
-          'content-type': 'text/html; charset=utf-8',
-        },
+        headers: htmlHeaders,
       });
     }
 
     if (userView.status !== 'active') {
+      if (fmt === 'json') {
+        return new Response(
+          JSON.stringify({ ok: false, status: userView.status, name: userView.name, nodes: [] }, null, 2),
+          { headers: { ...headers, 'content-type': 'application/json; charset=utf-8' } }
+        );
+      }
       const reasonMap = {
         paused: 'Langganan dijeda sementara (Paused)',
         expired: 'Masa berlaku langganan telah habis (Expired)',
@@ -1342,7 +1391,74 @@ function esc(s) {
     .replace(/"/g, '&quot;');
 }
 
-export function renderSubscriberPressPass(userView, settings, requestHost, assets = {}) {
+export function renderRestrictedPressPassPage(userView, settings = {}, assets = {}) {
+  const usedStr = formatBytes(userView.usedBytes);
+  const limitStr = userView.limitBytes > 0 ? formatBytes(userView.limitBytes) : '∞';
+  const statusIdMap = { active: 'Aktif', paused: 'Dijeda', expired: 'Kedaluwarsa', quota: 'Kuota Habis', revoked: 'Dicabut' };
+  const statusEnMap = { active: 'ACTIVE', paused: 'PAUSED', expired: 'EXPIRED', quota: 'QUOTA FULL', revoked: 'REVOKED' };
+  const expId = userView.effectiveExpiresAt > 0
+    ? `${userView.remainingDays} hari tersisa (${new Date(userView.effectiveExpiresAt).toISOString().slice(0, 10)})`
+    : (userView.startOnFirstUse && userView.expiryDays > 0
+        ? `${userView.expiryDays} hari (mulai saat koneksi pertama)`
+        : 'Tanpa batas');
+  const expEn = userView.effectiveExpiresAt > 0
+    ? `${userView.remainingDays} days left (${new Date(userView.effectiveExpiresAt).toISOString().slice(0, 10)})`
+    : (userView.startOnFirstUse && userView.expiryDays > 0
+        ? `${userView.expiryDays}d (starts on first connect)`
+        : 'No expiry');
+  return `<!doctype html>
+<html lang="id" dir="ltr" data-lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>${PANEL_BRAND} — Status Pelanggan · ${esc(userView.name)}</title>
+<style>${assets.style || ''}</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+<div class="wrap">
+  <header class="masthead">
+    <div class="topline">
+      <span class="tick mono">SUBSCRIBER STATUS · V${PANEL_VERSION}</span>
+      <span class="bar"></span>
+      <span class="tick mono">HARDENED MODE</span>
+    </div>
+    <h1 class="mast-title">${PANEL_BRAND}</h1>
+    <div class="subline">
+      <span>Status Langganan: ${esc(userView.name)}</span>
+      <span class="mono sm">${esc(statusEnMap[userView.status] || 'RESTRICTED')}</span>
+    </div>
+    <div class="doblerule"><i></i><i></i></div>
+  </header>
+  <section class="card" style="margin-top:20px">
+    <p class="kicker">RINGKASAN AKUN / ACCOUNT LEDGER</p>
+    <div class="stat-strip">
+      <span class="badge ${userView.status === 'active' ? 'ok' : 'bad'}">${esc(statusIdMap[userView.status] || userView.status)} · ${esc(statusEnMap[userView.status] || userView.status)}</span>
+      <span class="mono sm">CONNECTIONS: ${userView.connections || 0}</span>
+    </div>
+    <table class="specs" style="margin-top:12px">
+      <tbody>
+        <tr><th>Pelanggan / HOLDER</th><td>${esc(userView.name)}</td></tr>
+        <tr><th>Pemakaian Data / TRAFFIC</th><td class="mono">${esc(usedStr)} / ${esc(limitStr)}</td></tr>
+        <tr><th>Masa Berlaku / VALIDITY</th><td>${esc(expId)} · ${esc(expEn)}</td></tr>
+      </tbody>
+    </table>
+    <p class="hint" style="margin-top:16px">Halaman Press Pass permanen di URL browser dibatasi demi keamanan agar kredensial node, token DoH, dan sandi tidak terbuka pada riwayat browser atau tautan publik. Untuk menyambungkan perangkat, impor tautan langganan langsung ke aplikasi klien (<code>?format=b64</code>, <code>?format=xray</code>, <code>?format=singbox</code>, <code>?format=clash</code>) atau minta tautan <strong>Press Pass sementara sekali pakai</strong> (<code>/sub/pass/&lt;token&gt;</code>) kepada admin.</p>
+  </section>
+  <footer>
+    <div class="doblerule"><i></i><i></i></div>
+    <p class="colophon mono sm">NIGHTLINES V${PANEL_VERSION} · FREE &amp; OPEN-SOURCE · NOT FOR SALE</p>
+  </footer>
+</div>
+</body>
+</html>`;
+}
+
+export function renderSubscriberPressPass(userView, settings, requestHost, assets = {}, options = {}) {
+  if (!userView || userView.status !== 'active') {
+    return renderRestrictedPressPassPage(userView || { name: 'Subscriber', status: 'paused', usedBytes: 0, limitBytes: 0 }, settings, assets);
+  }
   const nodes = buildNodeDescriptors(userView, settings, requestHost);
   const namedLinks=buildSubscriptionLinks('https://'+requestHost,userView,settings);
   const namedSub=(format='b64')=>namedLinks[format]||namedLinks.b64;
@@ -1358,8 +1474,8 @@ export function renderSubscriberPressPass(userView, settings, requestHost, asset
         ? Math.min(100, Math.max(1, Math.round((rawUsed / userView.limitBytes) * 100)))
         : Math.min(100, Math.max(1, Math.round((rawUsed / (50 * 1073741824)) * 100)));
 
-  const statusIdMap = { active: 'Aktif · Jalur Terbuka', paused: 'Dijeda', expired: 'Kedaluwarsa', quota: 'Kuota Habis' };
-  const statusEnMap = { active: 'ACTIVE · WIRE OPEN', paused: 'PAUSED', expired: 'EXPIRED', quota: 'QUOTA FULL' };
+  const statusIdMap = { active: 'Aktif · Jalur Terbuka', paused: 'Dijeda', expired: 'Kedaluwarsa', quota: 'Kuota Habis', revoked: 'Dicabut' };
+  const statusEnMap = { active: 'ACTIVE · WIRE OPEN', paused: 'PAUSED', expired: 'EXPIRED', quota: 'QUOTA FULL', revoked: 'REVOKED' };
 
   const expId = userView.effectiveExpiresAt > 0
     ? `${userView.remainingDays} hari tersisa`
@@ -1371,6 +1487,10 @@ export function renderSubscriberPressPass(userView, settings, requestHost, asset
     : (userView.startOnFirstUse && userView.expiryDays > 0
         ? `${userView.expiryDays}d (starts on first connect)`
         : 'No expiry');
+  const passMeta = options?.pressPassMeta || null;
+  const passNoticeHtml = passMeta
+    ? `<div class="free-ribbon" style="margin-top:10px"><span class="fa"><b>PRESS PASS SEMENTARA (${passMeta.remainingUses <= 0 ? 'PEMAKAIAN TERAKHIR' : `SISA ${passMeta.remainingUses}x`})</b> · Berlaku sampai ${esc(new Date(passMeta.expiresAt).toISOString().replace('T', ' ').slice(0, 19))} UTC · Jangan bagikan atau bookmark tautan ini.</span><span class="en"><b>TEMPORARY PRESS PASS (${passMeta.remainingUses <= 0 ? 'FINAL USE CONSUMED' : `${passMeta.remainingUses} USES LEFT`})</b> · Expires ${esc(new Date(passMeta.expiresAt).toISOString().replace('T', ' ').slice(0, 19))} UTC · Do not bookmark or share.</span></div>`
+    : '';
 
   const tgInfo =
     settings.enableTgProxy !== false && settings.tgProxySecret
@@ -1456,6 +1576,7 @@ export function renderSubscriberPressPass(userView, settings, requestHost, asset
     <span class="fa"><b>Layanan ini 100% gratis dan tidak untuk diperjualbelikan</b> — Proyek Sumber Terbuka NIGHTLINES</span>
     <span class="en"><b>100% FREE &amp; STRICTLY NOT FOR SALE</b> — Open-Source NIGHTLINES Project</span>
   </div>
+  ${passNoticeHtml}
 
   <div class="cols">
     <section class="card">
@@ -1486,6 +1607,7 @@ export function renderSubscriberPressPass(userView, settings, requestHost, asset
         <button class="btn sm-btn cp" data-val="${esc(namedSub('clash'))}"><span class="fa">Salin Clash / Mihomo</span><span class="en">COPY CLASH YAML</span></button>
         <button class="btn ghost sm-btn cp" data-val="${esc(dohUrl)}"><span class="fa">Salin DoH Pribadi</span><span class="en">COPY PRIVATE DoH</span></button>
       </div>
+      <p class="hint" style="margin-top:8px"><span class="fa">Catatan DoH: hanya untuk pemakaian pribadi terbatas pada klien/browser (bukan DNS seluruh rumah/router).</span><span class="en">DoH note: limited personal/client usage only (not for whole-home/router DNS).</span></p>
       ${tgHtmlBlock}
 
       <p class="kicker" style="margin-top:20px"><span class="fa">Impor Sekali Ketuk ke Aplikasi</span><span class="en">ONE-TAP CLIENT IMPORT</span></p>

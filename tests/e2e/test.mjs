@@ -212,21 +212,21 @@ async function startMockCloudflareAndGitHubServer(stateRecorder) {
     if (u.pathname === '/gh/repos/awaqian/Nightlines/releases/latest') {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({
-        tag_name: 'v1.2.0',
-        html_url: 'https://github.com/awaqian/Nightlines/releases/tag/v1.2.0',
+        tag_name: 'v1.3.0',
+        html_url: 'https://github.com/awaqian/Nightlines/releases/tag/v1.3.0',
         body: '- Official test release from awaqian/Nightlines',
         published_at: '2026-10-31T12:00:00Z',
         assets: [
           {
             name: 'worker-single-file.js',
-            browser_download_url: `${MOCK_BASE}/ghraw/awaqian/Nightlines/v1.2.0/worker-single-file.js`,
+            browser_download_url: `${MOCK_BASE}/ghraw/awaqian/Nightlines/v1.3.0/worker-single-file.js`,
           },
         ],
       }));
     }
     if (u.pathname === '/ghraw/awaqian/Nightlines/main/package.json') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      return res.end(JSON.stringify({ name: 'nightlines', version: '1.2.0' }));
+      return res.end(JSON.stringify({ name: 'nightlines', version: '1.3.0' }));
     }
     if (u.pathname.endsWith('/worker-single-file.js')) {
       res.writeHead(200, { 'content-type': 'application/javascript' });

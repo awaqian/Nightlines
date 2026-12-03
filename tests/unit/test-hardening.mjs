@@ -18,8 +18,8 @@ import {
   getMemoizedVmessUserTable,
   getVmessUserTableCacheStats,
 } from '../../src/core/vmess.js';
-import { DEFAULT_SETTINGS, validateAdminPath } from '../../src/core/storage.js';
-import { sha224Hex } from '../../src/core/crypto.js';
+import { DEFAULT_SETTINGS, appendLog, validateAdminPath } from '../../src/core/storage.js';
+import { sha224Hex, sha256Hex } from '../../src/core/crypto.js';
 
 const VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
 const DUMMY_UUID_1 = '11111111-1111-4111-8111-111111111111';
@@ -297,11 +297,13 @@ function installMockWebSocketPair() {
   assert.equal(validateAdminPath('/a/b').ok, false, 'Must reject nested slashes');
   assert.equal(validateAdminPath('/bad path').ok, false, 'Must reject spaces');
   assert.equal(validateAdminPath('/bad.ext').ok, false, 'Must reject dots');
-  for (const reserved of ['/sub', '/dns-query', '/api', '/assets', '/tools', '/health']) {
+  for (const reserved of ['/sub', '/dns-query', '/api', '/assets', '/tools', '/health', '/favicon']) {
     assert.equal(validateAdminPath(reserved).ok, false, `Must reject reserved route ${reserved}`);
   }
   assert.equal(validateAdminPath('/ws-tunnel', '/ws-tunnel').ok, false, 'Must reject collision with wsPath');
   assert.equal(validateAdminPath('/ws-tunnel', '/ws-tunnel/v2').ok, false, 'Must reject collision with wsPath prefix');
+  assert.equal(validateAdminPath('/xhttp', '/', '/xhttp').ok, false, 'Must reject collision with xhttpPath');
+  assert.equal(validateAdminPath('/custom-x', '/', '/custom-x/sub').ok, false, 'Must reject collision with xhttpPath prefix');
 
   // Exercise the built single-file worker bundle so tests cover production output
   const workerMod = await import('../../worker-single-file.js');
@@ -469,6 +471,30 @@ function installMockWebSocketPair() {
   );
   assert.equal(badCharAdminPathRes.status, 400, 'Nested adminPath must be rejected with 400');
 
+  // 3b-2. Enabling stealthMode with default /panel adminPath must be rejected with 400
+  const stealthDefaultPanelRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/settings`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: adminCookie },
+      body: JSON.stringify({ stealthMode: true, adminPath: '/panel' }),
+    }),
+    env,
+    ctx
+  );
+  assert.equal(stealthDefaultPanelRes.status, 400, 'stealthMode: true with default /panel adminPath must be rejected with 400');
+
+  // 3b-3. Enabling stealthMode with adminPath /xhttp + reserved xhttpPath (/api) must be rejected with 400 (normalization parity)
+  const stealthNormBypassRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/settings`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: adminCookie },
+      body: JSON.stringify({ stealthMode: true, adminPath: '/xhttp', xhttpPath: '/api' }),
+    }),
+    env,
+    ctx
+  );
+  assert.equal(stealthNormBypassRes.status, 400, 'Reserved xhttpPath normalization to /xhttp colliding with adminPath must be rejected with 400');
+
   // 3c. Enable stealthMode + secret adminPath
   const SECRET_PATH = '/nl-vault_99';
   const enableStealthRes = await fetchWorker(
@@ -571,6 +597,92 @@ function installMockWebSocketPair() {
   assert.equal(subWhileStealth.status, 200);
   assert((await subWhileStealth.text()).includes('vless://'));
 
+  // 3h. Failover chain switch (Hub Debian VPC <-> backup SOCKS URI with If-Match optimistic lock)
+  const bootNow = await (await fetchWorker(
+    new Request(`${ORIGIN}/api/bootstrap`, { headers: { cookie: secretSessionCookie } }),
+    env,
+    ctx
+  )).json();
+  const rev0 = bootNow.configRevision;
+  const vpcPrimaryRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/settings`, {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        origin: ORIGIN,
+        'sec-fetch-site': 'same-origin',
+        cookie: secretSessionCookie,
+        'if-match': String(rev0),
+      },
+      body: JSON.stringify({
+        outboundDeployMode: 'vps',
+        chainProxy: 'socks5h://nl_vpc:pass123@127.0.0.1:1080',
+        chainViaVpc: true,
+        chainVpcHost: '127.0.0.1',
+      }),
+    }),
+    { ...env, NL_VPC: { connect: async () => { throw new Error('stub'); } } },
+    ctx
+  );
+  assert.equal(vpcPrimaryRes.status, 200);
+  const vpcPrimaryJson = await vpcPrimaryRes.json();
+  assert.equal(vpcPrimaryJson.settings.chainViaVpc, true);
+  assert.equal(vpcPrimaryJson.settings.chainVpcHost, '127.0.0.1');
+
+  const routesVpc = await (await fetchWorker(
+    new Request(`${ORIGIN}/api/routes`, { headers: { cookie: secretSessionCookie } }),
+    { ...env, NL_VPC: { connect: async () => { throw new Error('stub'); } } },
+    ctx
+  )).json();
+  assert.equal(routesVpc.vpcBound, true);
+  assert.equal(routesVpc.chainViaVpc, true);
+  assert.equal(routesVpc.antiLeak, true);
+  assert.deepEqual(routesVpc.order, ['chain']);
+
+  // Stale If-Match must be rejected with 409 before switching failover endpoint
+  const staleSwitch = await fetchWorker(
+    new Request(`${ORIGIN}/api/settings`, {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        origin: ORIGIN,
+        'sec-fetch-site': 'same-origin',
+        cookie: secretSessionCookie,
+        'if-match': String(rev0),
+      },
+      body: JSON.stringify({ chainViaVpc: false, chainProxy: 'socks5h://u:p@198.51.100.20:1085' }),
+    }),
+    env,
+    ctx
+  );
+  assert.equal(staleSwitch.status, 409);
+
+  // Valid If-Match switches cleanly to backup SOCKS while keeping fail-closed order ['chain']
+  const failoverSwitch = await fetchWorker(
+    new Request(`${ORIGIN}/api/settings`, {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        origin: ORIGIN,
+        'sec-fetch-site': 'same-origin',
+        cookie: secretSessionCookie,
+        'if-match': String(vpcPrimaryJson.configRevision),
+      },
+      body: JSON.stringify({ chainViaVpc: false, chainProxy: 'socks5h://u:p@198.51.100.20:1085' }),
+    }),
+    env,
+    ctx
+  );
+  assert.equal(failoverSwitch.status, 200);
+  const routesFailover = await (await fetchWorker(
+    new Request(`${ORIGIN}/api/routes`, { headers: { cookie: secretSessionCookie } }),
+    env,
+    ctx
+  )).json();
+  assert.equal(routesFailover.chainViaVpc, false);
+  assert.equal(routesFailover.antiLeak, true);
+  assert.deepEqual(routesFailover.order, ['chain']);
+
   console.log('PASS [3/4] Stealth Mode ON/OFF, anti-probing decoy parity across all non-tunnel endpoints, secret adminPath login, and valid-session access verified');
 }
 
@@ -657,7 +769,294 @@ function installMockWebSocketPair() {
   // Confirm literal escaped \n and \" sequences exist inside quoted path scalar
   assert(yaml.includes('path: "/ws\\"\\n      evil-ws-key: \\"pwned\\"'), 'cleanWsPath must be JSON-escaped inside YAML');
 
-  console.log(`PASS [4/4] Clash YAML string escaping verified (${expectedNodeCount} proxies, ${checkedScalars} quoted scalars, 0 injected keys)`);
+  console.log(`PASS [4/5] Clash YAML string escaping verified (${expectedNodeCount} proxies, ${checkedScalars} quoted scalars, 0 injected keys)`);
 }
 
-console.log('ALL 4/4 SPRINT 1 HARDENING & PERFORMANCE CHECKS PASSED.');
+// ============================================================================
+// TEST 5: Nightlines 1.3.0 P3 — Hardened Multi-Client Subscriptions,
+//         One-Time/Expiring Press Pass (/sub/pass/<token>), & Revocation
+// ============================================================================
+{
+  const logState = { logs: [] };
+  appendLog(logState, 'test', 'Visit /sub/secretToken12345 and /sub/pass/oneTimePass67890 and /dns-query/dohSecret99999');
+  assert(!logState.logs[0].detail.includes('secretToken12345'), 'appendLog must redact /sub/<token>');
+  assert(!logState.logs[0].detail.includes('oneTimePass67890'), 'appendLog must redact /sub/pass/<token>');
+  assert(!logState.logs[0].detail.includes('dohSecret99999'), 'appendLog must redact /dns-query/<token>');
+
+  const workerMod = await import('../../worker-single-file.js');
+  const fetchWorker = workerMod.default.fetch;
+  const kvP3 = makeMockKV();
+  const envP3 = { KV: kvP3 };
+  const ctxP3 = { waitUntil() {} };
+  const ORIGIN = 'https://p3-hardening.example';
+
+  const setupRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/setup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin' },
+      body: JSON.stringify({ password: 'P3HardeningPassword!', firstUserName: 'P3Admin', preferredUuid: DUMMY_UUID_1 }),
+    }),
+    envP3,
+    ctxP3
+  );
+  assert.equal(setupRes.status, 200);
+  const cookieP3 = (setupRes.headers.get('set-cookie') || '').split(';')[0];
+  const setupJson = await setupRes.json();
+  assert(setupJson.users[0].subToken.length >= 32, 'Initial subToken must be high-entropy (>=32 chars)');
+  assert.equal(setupJson.settings.allowLegacyPressPass, false, 'allowLegacyPressPass must default to false');
+
+  // Create second subscriber -> receives high-entropy subToken
+  const addRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/users`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieP3 },
+      body: JSON.stringify({ name: 'MultiClientUser', uuid: DUMMY_UUID_2 }),
+    }),
+    envP3,
+    ctxP3
+  );
+  assert.equal(addRes.status, 200);
+  const addJson = await addRes.json();
+  const u2 = addJson.users.find((u) => u.id === addJson.createdId);
+  assert(u2 && u2.subToken.length >= 32, 'New subscriber subToken must be high-entropy (>=32 chars)');
+  assert.equal(u2.revoked, false);
+  assert.equal(u2.pressPass?.active, false);
+
+  // 5a. Multi-client subscription hardening headers across all formats
+  for (const fmt of ['raw', 'b64', 'xray', 'singbox', 'clash', 'json']) {
+    const r = await fetchWorker(new Request(`${ORIGIN}/sub/${u2.subToken}?format=${fmt}`), envP3, ctxP3);
+    assert.equal(r.status, 200, `/sub?format=${fmt} must return 200`);
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
+  }
+
+  // 5b. Permanent /sub/<token> browser view is restricted by default (no credentials leaked)
+  const restrictedHtmlRes = await fetchWorker(
+    new Request(`${ORIGIN}/sub/${u2.subToken}`, {
+      headers: { accept: 'text/html,application/xhtml+xml', 'user-agent': 'Mozilla/5.0' },
+    }),
+    envP3,
+    ctxP3
+  );
+  assert.equal(restrictedHtmlRes.status, 200);
+  assert.equal(restrictedHtmlRes.headers.get('cache-control'), 'no-store, no-cache, must-revalidate, private');
+  assert.equal(restrictedHtmlRes.headers.get('x-frame-options'), 'DENY');
+  assert.equal(restrictedHtmlRes.headers.get('referrer-policy'), 'no-referrer');
+  assert.equal(restrictedHtmlRes.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
+  assert(restrictedHtmlRes.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
+  const restrictedHtml = await restrictedHtmlRes.text();
+  assert(restrictedHtml.includes('HARDENED MODE') && restrictedHtml.includes('MultiClientUser'));
+  assert(!restrictedHtml.includes(DUMMY_UUID_2), 'Restricted page must NOT expose VLESS UUID');
+  assert(!restrictedHtml.includes(u2.trojanPassword), 'Restricted page must NOT expose Trojan password');
+  assert(!restrictedHtml.includes('/dns-query/'), 'Restricted page must NOT expose Private DoH token URL');
+
+  // 5c. Issue one-time Press Pass (/sub/pass/<token>) -> stored as SHA-256 hash only
+  const issueRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/users/${encodeURIComponent(u2.id)}/press-pass`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieP3 },
+      body: JSON.stringify({ ttlMinutes: 15, maxUses: 1 }),
+    }),
+    envP3,
+    ctxP3
+  );
+  assert.equal(issueRes.status, 200);
+  const issueJson = await issueRes.json();
+  assert(issueJson.pressPass?.url?.includes('/sub/pass/'), 'Must return /sub/pass/<token> URL');
+  const rawPassToken = issueJson.pressPass.url.split('/sub/pass/')[1];
+  assert(rawPassToken.length >= 32);
+
+  // Stored KV state must hold SHA-256 hash, never plaintext pass token
+  const rawStored = await kvP3.get('nl:state:v2');
+  assert(rawStored && !rawStored.includes(rawPassToken), 'Plaintext Press Pass token must never be stored in KV');
+  assert(rawStored.includes(sha256Hex(rawPassToken)), 'SHA-256 hash of Press Pass token must be stored in KV');
+
+  // Admin bootstrap summary must never leak hash
+  const u2Boot = issueJson.users.find((u) => u.id === u2.id);
+  assert.equal(u2Boot.pressPass.active, true);
+  assert.equal(u2Boot.pressPass.remainingUses, 1);
+  assert.equal(u2Boot.pressPass.hash, undefined);
+
+  // Non-GET on /sub/pass/<token> -> 405 without consuming
+  const postPassRes = await fetchWorker(new Request(issueJson.pressPass.url, { method: 'POST' }), envP3, ctxP3);
+  assert.equal(postPassRes.status, 405);
+
+  // 1st GET /sub/pass/<token> -> 200 full Press Pass (no-store, CSP) and consumes token
+  const passRes1 = await fetchWorker(new Request(issueJson.pressPass.url), envP3, ctxP3);
+  assert.equal(passRes1.status, 200);
+  assert.equal(passRes1.headers.get('cache-control'), 'no-store, no-cache, must-revalidate, private');
+  assert(passRes1.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
+  const passHtml1 = await passRes1.text();
+  assert(passHtml1.includes(DUMMY_UUID_2), 'One-time Press Pass must render full node credentials');
+  assert(passHtml1.includes('TEMPORARY PRESS PASS'), 'One-time Press Pass must include temporary notice');
+
+  // 2nd GET /sub/pass/<token> -> 404 (one-time use exhausted)
+  const passRes2 = await fetchWorker(new Request(issueJson.pressPass.url), envP3, ctxP3);
+  assert.equal(passRes2.status, 404);
+
+  // Concurrent Press Pass redemption race guard in mergeCommit (409 conflict on 2nd commit)
+  const { mergeCommit } = await import('../../src/core/state-commit.js');
+  const baseRace = {
+    version: 3,
+    revision: 1,
+    configRevision: 1,
+    auth: { salt: 'aa', hash: 'bb', iter: 10000, ver: 1, secret: 'cc' },
+    settings: {},
+    cfApi: {},
+    users: [{ id: 'u-race', uuid: DUMMY_UUID_2, trojanPassword: 'p', subToken: 'tok-race-1234567890123456', pressPass: { hash: '0'.repeat(64), issuedAt: 1000, expiresAt: 9999999999999, maxUses: 1, uses: 0 } }],
+    logs: [],
+  };
+  const wanted1 = structuredClone(baseRace);
+  wanted1.users[0].pressPass = { ...wanted1.users[0].pressPass, uses: 1, useNonce: 'nonce-first-attempt' };
+  const after1 = mergeCommit(baseRace, baseRace, wanted1, [], 2000);
+  const wanted2 = structuredClone(baseRace);
+  wanted2.users[0].pressPass = { ...wanted2.users[0].pressPass, uses: 1, useNonce: 'nonce-second-attempt' };
+  assert.throws(() => mergeCommit(after1, baseRace, wanted2, [], 2001), (err) => err?.status === 409);
+
+  // End-to-end Promise.all concurrent 1-use Press Pass redemption -> only one succeeds (200), other rejected (404)
+  const raceIssueRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/users/${encodeURIComponent(u2.id)}/press-pass`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieP3 },
+      body: JSON.stringify({ ttlMinutes: 15, maxUses: 1 }),
+    }),
+    envP3,
+    ctxP3
+  );
+  assert.equal(raceIssueRes.status, 200);
+  const raceIssueJson = await raceIssueRes.json();
+  const [raceA, raceB] = await Promise.all([
+    fetchWorker(new Request(raceIssueJson.pressPass.url), envP3, ctxP3),
+    fetchWorker(new Request(raceIssueJson.pressPass.url), envP3, ctxP3),
+  ]);
+  assert.deepEqual([raceA.status, raceB.status].sort((a, b) => a - b), [200, 404], 'Concurrent 1-use Press Pass redemption must only succeed once');
+
+  // Issue & revoke before use via DELETE /api/users/:id/press-pass
+  const issueRes2 = await fetchWorker(
+    new Request(`${ORIGIN}/api/users/${encodeURIComponent(u2.id)}/press-pass`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieP3 },
+      body: JSON.stringify({ ttlMinutes: 15, maxUses: 2 }),
+    }),
+    envP3,
+    ctxP3
+  );
+  const issueJson2 = await issueRes2.json();
+  const delPassRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/users/${encodeURIComponent(u2.id)}/press-pass`, {
+      method: 'DELETE',
+      headers: { origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieP3 },
+    }),
+    envP3,
+    ctxP3
+  );
+  assert.equal(delPassRes.status, 200);
+  const revokedPassUse = await fetchWorker(new Request(issueJson2.pressPass.url), envP3, ctxP3);
+  assert.equal(revokedPassUse.status, 404, 'Deleted Press Pass must return 404');
+
+  // pass-miss rate limiting without RATE_LIMITER binding (memory bucket fallback)
+  let sawPass429 = false;
+  for (let i = 0; i < 12; i++) {
+    const r = await fetchWorker(
+      new Request(`${ORIGIN}/sub/pass/invalidpasstoken${String(i).padStart(16, '0')}`, {
+        headers: { 'cf-connecting-ip': '198.51.100.78' },
+      }),
+      envP3,
+      ctxP3
+    );
+    if (r.status === 429) {
+      sawPass429 = true;
+      assert(Number(r.headers.get('retry-after')) >= 1);
+      break;
+    }
+  }
+  assert(sawPass429, 'Repeated invalid /sub/pass/ probes must trigger 429 rate limit');
+
+  // 5d. Legacy opt-in (allowLegacyPressPass: true) restores full Press Pass on /sub/<token>
+  await fetchWorker(
+    new Request(`${ORIGIN}/api/settings`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieP3 },
+      body: JSON.stringify({ allowLegacyPressPass: true }),
+    }),
+    envP3,
+    ctxP3
+  );
+  const legacyHtmlRes = await fetchWorker(
+    new Request(`${ORIGIN}/sub/${u2.subToken}`, {
+      headers: { accept: 'text/html', 'user-agent': 'Mozilla/5.0' },
+    }),
+    envP3,
+    ctxP3
+  );
+  assert.equal(legacyHtmlRes.status, 200);
+  assert((await legacyHtmlRes.text()).includes(DUMMY_UUID_2), 'Legacy mode opt-in must render full Press Pass');
+  await fetchWorker(
+    new Request(`${ORIGIN}/api/settings`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieP3 },
+      body: JSON.stringify({ allowLegacyPressPass: false }),
+    }),
+    envP3,
+    ctxP3
+  );
+
+  // 5e. Subscriber revocation rotates subToken & blocks old/new tokens + sub-miss rate limit
+  const revokeRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/users/${encodeURIComponent(u2.id)}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieP3 },
+      body: JSON.stringify({ action: 'revoke' }),
+    }),
+    envP3,
+    ctxP3
+  );
+  assert.equal(revokeRes.status, 200);
+  const revokeJson = await revokeRes.json();
+  const u2Rev = revokeJson.users.find((u) => u.id === u2.id);
+  assert.equal(u2Rev.revoked, true);
+  assert.equal(u2Rev.status, 'revoked');
+  assert.notEqual(u2Rev.subToken, u2.subToken, 'Revocation must rotate subToken');
+
+  const oldSubRes = await fetchWorker(new Request(`${ORIGIN}/sub/${u2.subToken}?format=raw`), envP3, ctxP3);
+  assert.equal(oldSubRes.status, 404, 'Old subToken of revoked user must return 404');
+  const newSubRes = await fetchWorker(new Request(`${ORIGIN}/sub/${u2Rev.subToken}?format=raw`), envP3, ctxP3);
+  assert.equal(newSubRes.status, 404, 'Rotated subToken of revoked user must still return 404 while revoked');
+  const revDohRes = await fetchWorker(new Request(`${ORIGIN}/dns-query/${u2Rev.subToken}?name=example.com`), envP3, ctxP3);
+  assert.equal(revDohRes.status, 403, 'Revoked user token must be rejected on /dns-query/');
+
+  let sawSub429 = false;
+  for (let i = 0; i < 12; i++) {
+    const r = await fetchWorker(
+      new Request(`${ORIGIN}/sub/missingtoken${i}?format=raw`, {
+        headers: { 'cf-connecting-ip': '198.51.100.77' },
+      }),
+      envP3,
+      ctxP3
+    );
+    if (r.status === 429) {
+      sawSub429 = true;
+      break;
+    }
+  }
+  assert(sawSub429, 'Repeated invalid /sub/ probes must trigger 429 rate limit');
+
+  // Unrevoke restores access on new token
+  const unrevokeRes = await fetchWorker(
+    new Request(`${ORIGIN}/api/users/${encodeURIComponent(u2.id)}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, 'sec-fetch-site': 'same-origin', cookie: cookieP3 },
+      body: JSON.stringify({ action: 'unrevoke' }),
+    }),
+    envP3,
+    ctxP3
+  );
+  assert.equal(unrevokeRes.status, 200);
+  const restoredSub = await fetchWorker(new Request(`${ORIGIN}/sub/${u2Rev.subToken}?format=raw`), envP3, ctxP3);
+  assert.equal(restoredSub.status, 200);
+
+  console.log('PASS [5/5] P3 multi-client subscription hardening, one-time /sub/pass/<token>, revocation, and fallback rate limiting verified');
+}
+
+console.log('ALL 5/5 HARDENING, PERFORMANCE & P3 SECURITY CHECKS PASSED.');

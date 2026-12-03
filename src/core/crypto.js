@@ -35,6 +35,10 @@ export function sha224Hex(input) {
   return createHash('sha224').update(String(input ?? ''), 'utf8').digest('hex');
 }
 
+export function sha256Hex(input) {
+  return createHash('sha256').update(String(input ?? ''), 'utf8').digest('hex');
+}
+
 export function bytesToHex(bytes) {
   if (!bytes || !bytes.length) return '';
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('hex');
@@ -77,6 +81,13 @@ export function randomToken(len = 16) {
   let out = '';
   for (let i = 0; i < safeLen; i++) out += alphabet[b[i] % alphabet.length];
   return out;
+}
+
+export function randomStrongToken(byteLen = 24) {
+  const safeBytes = Math.max(16, Math.min(48, Number(byteLen) || 24));
+  const b = new Uint8Array(safeBytes);
+  crypto.getRandomValues(b);
+  return toBase64Url(b);
 }
 
 export function randomPassword(len = 14) {

@@ -1,0 +1,21 @@
+[Unit]
+Description=Nightlines Lightweight Health & Tunnel Watchdog
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+LogsDirectory=nightlines-watchdog
+LogsDirectoryMode=0750
+EnvironmentFile=-/opt/nightlines-watchdog/watchdog.env
+ExecStart=/opt/nightlines-watchdog/watchdog.sh
+Restart=always
+RestartSec=10
+MemoryMax=48M
+CPUQuota=10%
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -2,7 +2,7 @@
 import { Buffer } from "node:buffer";
 import { gunzipSync } from "node:zlib";
 import { getInlinePublicAssets } from "./public-assets.js";
-const K = [20,25,132,44,254,41,244,176,230,145,43,243,106,94,247,82];
+const K = [110,204,227,59,41,75,24,234,20,199,253,97,100,98,244,33];
 const RAW_ARR = "__NL_ASSET_PLACEHOLDER__";
 let _cachedAssets = null;
 let _cachedHtml = null;

@@ -1,5 +1,5 @@
 /**
- * NIGHTLINES v1.2.0 — Cloudflare Worker & Pages Entrypoint (Free-Tier 10ms CPU optimized).
+ * NIGHTLINES v1.3.0 — Cloudflare Worker & Pages Entrypoint (Free-Tier 10ms CPU optimized).
  */
 
 export { NightlinesCoordinator } from './coordinator.js';
@@ -12,11 +12,13 @@ import {
   isValidUUID,
   PBKDF2_DEFAULT_ITER,
   randomPassword,
-  randomToken,
+  randomStrongToken,
   randomUUID,
   safeDecodeURIComponent,
   safeJsonParse,
+  sha256Hex,
   signSession,
+  timingSafeEqualStr,
   verifyPassword,
   verifySession,
 } from './crypto.js';
@@ -26,6 +28,8 @@ import { getInlineAssets, getPanelHtml } from '../generated/ui.js';
 import { lookupCountries, refreshCountryLabels } from './geo.js';
 import { makeResetBackup, resetWithReceipt } from './maintenance.js';
 import {
+  checkAndRecordDoHQuota,
+  DOH_DEFAULT_DAILY_LIMIT,
   emitRouteAnalytics,
   getDoHCacheStats,
   getRecentRouteTelemetry,
@@ -42,6 +46,7 @@ import {
   appendLog,
   checkLoginRateLimit,
   checkNativeLoginRateLimit,
+  checkNativeRateLimit,
   clearLoginFailures,
   enrichUserView,
   findKV,
@@ -52,6 +57,7 @@ import {
   initializePanelState,
   loadRuntimeState,
   normalizeUser,
+  normalizeXhttpPath,
   PANEL_BRAND,
   PANEL_VERSION,
   recordLoginFailure,
@@ -265,7 +271,11 @@ export default {
 
       const runtime = await loadRuntimeState(env, hasCoordinator(env) || rawPath === '/sub' || rawPath.startsWith('/sub/'));
 
-      const adminPathCheck = validateAdminPath(runtime.settings?.adminPath || '/panel', runtime.settings?.wsPath || '/');
+      const adminPathCheck = validateAdminPath(
+        runtime.settings?.adminPath || '/panel',
+        runtime.settings?.wsPath || '/',
+        runtime.settings?.xhttpPath || '/xhttp'
+      );
       const configuredAdminPath = adminPathCheck.ok ? adminPathCheck.path : '/panel';
       const hasSecretAdminPath = configuredAdminPath !== '/panel';
       const isExactAdminPath = rawPath === configuredAdminPath || rawPath === `${configuredAdminPath}/`;
@@ -306,15 +316,24 @@ export default {
 
       // 1b) Official Telegram Web Proxy HTTP Bridge & Session Lease endpoints
       if (rawPath === '/api/v1/session') {
+        if (stealthActive && runtime.settings.enableTgProxy === false) {
+          return await serveDecoyOrFallback(request, runtime);
+        }
         return await handleTgSessionApi(request, runtime.settings);
       }
       if (rawPath === '/' && url.search.startsWith('?bridge=')) {
+        if (stealthActive && runtime.settings.enableTgProxy === false) {
+          return await serveDecoyOrFallback(request, runtime);
+        }
         const tgBridge = await maybeHandleTgBridgePage(request, url, runtime.settings);
         if (tgBridge) return tgBridge;
       }
 
       // 1c) Panel shell (default `/panel` or custom `adminPath`) & Network Lab
       if (isExactAdminPath || rawPath === '/panel' || rawPath === '/panel/') {
+        if (!isExactAdminPath && runtime.initialized && hasSecretAdminPath && !(await checkAdminAuthed())) {
+          return await serveDecoyOrFallback(request, runtime);
+        }
         if (!(await hasStealthAccess())) return await serveDecoyOrFallback(request, runtime);
         return await servePanelShell(request, env);
       }
@@ -353,14 +372,165 @@ export default {
         return await handleApi(request, apiUrl, env, runtime);
       }
 
-      // 4) Private DoH endpoint: /dns-query/:subToken
+      // 4) Private DoH endpoint: /dns-query/:subToken (limited personal/client usage only)
       if (rawPath.startsWith('/dns-query/')) {
+        const method = request.method.toUpperCase();
+        if (!['OPTIONS', 'GET', 'HEAD', 'POST'].includes(method)) {
+          return new Response('Method Not Allowed', {
+            status: 405,
+            headers: { allow: 'OPTIONS, GET, HEAD, POST', 'cache-control': 'no-store' },
+          });
+        }
         const token = safeDecodeURIComponent(rawPath.slice('/dns-query/'.length).split('/')[0], '').trim();
-        const matched = findActiveTokenUser(runtime, token);
+        const matched = findActiveDoHTokenUser(runtime, token);
         if (!matched) {
+          const dohLimit = await checkNativeRateLimit(env, 'doh-miss', extractClientInfo(request, url).clientIp, 60);
+          if (!dohLimit.allowed) {
+            emitRouteAnalytics(env, {
+              route: 'ratelimit',
+              mode: dohLimit.source || 'rate_limiter',
+              transport: 'doh',
+              target: '/dns-query',
+              ok: false,
+              error: 'doh_rate_limited',
+            });
+            return new Response('Too Many Requests', { status: 429, headers: { 'retry-after': String(dohLimit.retrySec) } });
+          }
+          if (stealthActive) return await serveDecoyOrFallback(request, runtime);
           return new Response('Forbidden DoH token', { status: 403 });
         }
-        return await handlePrivateDoH(request, runtime.settings.upstreamDoH);
+        const dailyLimit = Number(runtime.settings?.dohDailyLimitPerToken) || DOH_DEFAULT_DAILY_LIMIT;
+        if (method === 'OPTIONS') {
+          return await handlePrivateDoH(request, runtime.settings.upstreamDoH, { dailyLimit });
+        }
+        const quota = checkAndRecordDoHQuota(sha256Hex(matched.subToken).slice(0, 24), { dailyLimit });
+        if (!quota.allowed) {
+          emitRouteAnalytics(env, {
+            route: 'ratelimit',
+            mode: quota.reason || 'daily_quota',
+            transport: 'doh',
+            target: '/dns-query',
+            ok: false,
+            error: `doh_${quota.reason || 'daily_quota'}`,
+          });
+          return new Response(
+            'Private DoH usage limit reached. This endpoint is for limited personal/client usage only (not whole-home/router DNS).',
+            {
+              status: 429,
+              headers: {
+                'retry-after': String(quota.retrySec || 60),
+                'cache-control': 'no-store',
+                'x-nightlines-doh-scope': 'limited-client-only',
+                'x-nightlines-doh-quota': `${quota.used}/${quota.limit}`,
+                'x-nightlines-doh-limit-reason': String(quota.reason || 'daily_quota'),
+              },
+            }
+          );
+        }
+        return await handlePrivateDoH(request, runtime.settings.upstreamDoH, {
+          quotaInfo: quota,
+          dailyLimit,
+        });
+      }
+
+      // 4b) Hardened one-time / expiring Press Pass endpoint: /sub/pass/:token
+      if (rawPath.startsWith('/sub/pass/')) {
+        if (request.method.toUpperCase() !== 'GET') {
+          return new Response('Method Not Allowed', {
+            status: 405,
+            headers: { allow: 'GET', 'cache-control': 'no-store' },
+          });
+        }
+        const passToken = safeDecodeURIComponent(rawPath.slice('/sub/pass/'.length).split('/')[0], '').trim();
+        const now = Date.now();
+        let matchedIdx = -1;
+        if (passToken.length >= 24 && /^[A-Za-z0-9_-]+$/.test(passToken) && Array.isArray(runtime.users)) {
+          const passHash = sha256Hex(passToken);
+          matchedIdx = runtime.users.findIndex(
+            (u) =>
+              u &&
+              !u.revoked &&
+              u.pressPass &&
+              typeof u.pressPass.hash === 'string' &&
+              timingSafeEqualStr(u.pressPass.hash, passHash)
+          );
+        }
+        const matched = matchedIdx >= 0 ? runtime.users[matchedIdx] : null;
+        const pp = matched?.pressPass || null;
+        const passValid = Boolean(
+          matched &&
+          enrichUserView(matched, now).status === 'active' &&
+          pp &&
+          pp.expiresAt > now &&
+          (pp.uses || 0) < (pp.maxUses || 1)
+        );
+        if (!passValid) {
+          const passLimit = await checkNativeRateLimit(env, 'pass-miss', extractClientInfo(request, url).clientIp, 60);
+          if (!passLimit.allowed) {
+            emitRouteAnalytics(env, {
+              route: 'ratelimit',
+              mode: passLimit.source || 'rate_limiter',
+              transport: 'http',
+              target: '/sub/pass',
+              ok: false,
+              error: 'pass_rate_limited',
+            });
+            return new Response('Too Many Requests', { status: 429, headers: { 'retry-after': String(passLimit.retrySec) } });
+          }
+          if (stealthActive) return await serveDecoyOrFallback(request, runtime);
+          return json(
+            { ok: false, error: 'Tautan Press Pass tidak valid, kedaluwarsa, atau sudah digunakan.' },
+            404,
+            {
+              'cache-control': 'no-store, private',
+              'x-content-type-options': 'nosniff',
+              'referrer-policy': 'no-referrer',
+              'x-robots-tag': 'noindex, nofollow, noarchive',
+            }
+          );
+        }
+
+        const nextUses = (pp.uses || 0) + 1;
+        const maxUses = Math.max(1, Math.min(5, Number(pp.maxUses) || 1));
+        const remainingUses = Math.max(0, maxUses - nextUses);
+        const expiresAt = pp.expiresAt;
+        const nextUsers = [...runtime.users];
+        nextUsers[matchedIdx] = {
+          ...matched,
+          pressPass: { ...pp, uses: nextUses, useNonce: randomStrongToken(12) },
+        };
+        runtime.users = nextUsers;
+        if (runtime.kvBound) {
+          try {
+            await saveRuntimeState(env, runtime);
+          } catch (saveErr) {
+            if (saveErr?.status === 409) {
+              if (stealthActive) return await serveDecoyOrFallback(request, runtime);
+              return json(
+                { ok: false, error: 'Tautan Press Pass tidak valid, kedaluwarsa, atau sudah digunakan.' },
+                404,
+                {
+                  'cache-control': 'no-store, private',
+                  'x-content-type-options': 'nosniff',
+                  'referrer-policy': 'no-referrer',
+                  'x-robots-tag': 'noindex, nofollow, noarchive',
+                }
+              );
+            }
+            throw saveErr;
+          }
+        }
+        const matchedView = enrichUserView(matched, now);
+        const labeledSettings = await refreshCountryLabels(runtime.settings, fetch, {
+          hosts: buildNodeDescriptors(matchedView, runtime.settings, url.host).map((n) => n.address),
+        });
+        const htmlUrl = new URL(request.url);
+        htmlUrl.searchParams.set('format', 'html');
+        const htmlReq = new Request(htmlUrl.toString(), { method: 'GET', headers: request.headers });
+        return await serveSubscription(htmlReq, matched, labeledSettings, await getInlineAssets(), {
+          pressPassMode: true,
+          pressPassMeta: { expiresAt, remainingUses, maxUses },
+        });
       }
 
       // 5) Subscription endpoints: /sub/:token  OR /sub?uuid=...
@@ -371,11 +541,37 @@ export default {
         const token = safeDecodeURIComponent(rawTok, '').trim();
         const matched = findSubscriptionUser(runtime, token);
         if (!matched) {
-          return json({ ok: false, error: 'Tautan langganan tidak valid atau telah kedaluwarsa.' }, 404);
+          const subLimit = await checkNativeRateLimit(env, 'sub-miss', extractClientInfo(request, url).clientIp, 60);
+          if (!subLimit.allowed) {
+            emitRouteAnalytics(env, {
+              route: 'ratelimit',
+              mode: subLimit.source || 'rate_limiter',
+              transport: 'http',
+              target: '/sub',
+              ok: false,
+              error: 'sub_rate_limited',
+            });
+            return new Response('Too Many Requests', { status: 429, headers: { 'retry-after': String(subLimit.retrySec) } });
+          }
+          if (stealthActive) return await serveDecoyOrFallback(request, runtime);
+          return json(
+            { ok: false, error: 'Tautan langganan tidak valid atau telah kedaluwarsa.' },
+            404,
+            {
+              'cache-control': 'no-store, private',
+              'x-content-type-options': 'nosniff',
+              'referrer-policy': 'no-referrer',
+              'x-robots-tag': 'noindex, nofollow, noarchive',
+            }
+          );
         }
         if((url.searchParams.get('format')||'').startsWith('warp-'))return json({ok:false,error:'Format lama ini tidak lagi didukung; ambil konfigurasi terbaru dari WARP Workshop.'},410);
         let labeledSettings=enrichUserView(matched).status==='active'?await refreshCountryLabels(runtime.settings,fetch,{hosts:buildNodeDescriptors(enrichUserView(matched),runtime.settings,url.host).map(n=>n.address)}):runtime.settings;
-        return await privateSubscriptionResponse(request,await serveSubscription(request, matched, labeledSettings, await getInlineAssets()),enrichUserView(matched).status==='active',runtime.auth?.ver||1);
+        const subRes = await serveSubscription(request, matched, labeledSettings, await getInlineAssets());
+        if ((subRes.headers.get('content-type') || '').includes('text/html')) {
+          return subRes;
+        }
+        return await privateSubscriptionResponse(request, subRes, enrichUserView(matched).status === 'active', runtime.auth?.ver || 1);
       }
 
       // 6) Stealth Mode catch-all for any remaining non-tunnel path
@@ -561,13 +757,29 @@ async function handleApi(request, url, env, runtime) {
     }
 
     const fresh = await loadRuntimeState(env, true);
-    return json(buildFullAdminPayload(fresh, url.host, cfInfo));
+    return json(buildFullAdminPayload(fresh, url.host, cfInfo, env));
   }
 
   // ---- POST /api/setup ----
   if (path === '/api/setup' && method === 'POST') {
     if (String(env.SETUP_LOCKED || '') === 'true') {
       return json({ ok: false, error: 'Public setup is locked on this managed deployment; wait for KV propagation or use admin recovery.' }, 403);
+    }
+    const setupLimit = hasRateLimiter(env) ? await checkNativeRateLimit(env, 'setup', clientIp, 60) : null;
+    if (setupLimit && !setupLimit.allowed) {
+      emitRouteAnalytics(env, {
+        route: 'ratelimit',
+        mode: setupLimit.source || 'rate_limiter',
+        transport: 'http',
+        target: '/api/setup',
+        ok: false,
+        error: 'setup_rate_limited',
+      });
+      return json(
+        { ok: false, error: `Terlalu banyak percobaan. Tunggu ${setupLimit.retrySec} detik.` },
+        429,
+        { 'retry-after': String(setupLimit.retrySec) }
+      );
     }
     if (!runtime.kvBound) {
       return json(
@@ -612,7 +824,7 @@ async function handleApi(request, url, env, runtime) {
       created.auth.secret
     );
 
-    return json(buildFullAdminPayload(created, url.host, cfInfo), 200, {
+    return json(buildFullAdminPayload(created, url.host, cfInfo, env), 200, {
       'set-cookie': formatSessionCookie(token, url.protocol === 'https:'),
     });
   }
@@ -673,7 +885,7 @@ async function handleApi(request, url, env, runtime) {
       fresh.auth.secret
     );
 
-    return json(buildFullAdminPayload(fresh, url.host, cfInfo), 200, {
+    return json(buildFullAdminPayload(fresh, url.host, cfInfo, env), 200, {
       'set-cookie': formatSessionCookie(token, url.protocol === 'https:'),
     });
   }
@@ -754,7 +966,7 @@ async function handleApi(request, url, env, runtime) {
       state.settings.killSwitch ? 'Kill Switch darurat diaktifkan' : 'Kill Switch darurat dinonaktifkan'
     );
     const saved = await saveRuntimeState(env, state);
-    return json(buildFullAdminPayload(saved, url.host, cfInfo));
+    return json(buildFullAdminPayload(saved, url.host, cfInfo, env));
   }
 
   // ---- PUT /api/settings ----
@@ -799,18 +1011,28 @@ async function handleApi(request, url, env, runtime) {
     const nextWsPath = typeof patch.wsPath === 'string'
       ? ((patch.wsPath.trim().split('?')[0] || '/').startsWith('/') ? (patch.wsPath.trim().split('?')[0] || '/') : '/' + (patch.wsPath.trim().split('?')[0] || '/')).slice(0, 64)
       : (state.settings.wsPath || '/');
+    const nextXhttpPath = typeof patch.xhttpPath === 'string'
+      ? normalizeXhttpPath(patch.xhttpPath)
+      : normalizeXhttpPath(state.settings.xhttpPath || '/xhttp');
     if (patch.adminPath !== undefined) {
-      const adminPathCheck = validateAdminPath(patch.adminPath, nextWsPath);
+      const adminPathCheck = validateAdminPath(patch.adminPath, nextWsPath, nextXhttpPath);
       if (!adminPathCheck.ok) return json({ ok: false, error: adminPathCheck.error }, 400);
       patch.adminPath = adminPathCheck.path;
-    } else if (patch.wsPath !== undefined && state.settings.adminPath) {
-      const existingAdminCheck = validateAdminPath(state.settings.adminPath, nextWsPath);
+    } else if ((patch.wsPath !== undefined || patch.xhttpPath !== undefined) && state.settings.adminPath) {
+      const existingAdminCheck = validateAdminPath(state.settings.adminPath, nextWsPath, nextXhttpPath);
       if (!existingAdminCheck.ok) return json({ ok: false, error: existingAdminCheck.error }, 400);
     }
-    state.settings = sanitizeSettings(patch, state.settings);
+    const nextSettings = sanitizeSettings(patch, state.settings);
+    if (nextSettings.stealthMode && nextSettings.adminPath === '/panel') {
+      return json(
+        { ok: false, error: 'Stealth Mode memerlukan adminPath rahasia selain "/panel" agar admin tidak terkunci saat sesi berakhir.' },
+        400
+      );
+    }
+    state.settings = nextSettings;
     appendLog(state, 'settings', `Pengaturan inti dan perutean diperbarui (chainMode=${state.settings.chainMode})`);
     const saved = await saveRuntimeState(env, state);
-    return json(buildFullAdminPayload(saved, url.host, cfInfo));
+    return json(buildFullAdminPayload(saved, url.host, cfInfo, env));
   }
 
   // ---- POST /api/password ----
@@ -875,9 +1097,9 @@ async function handleApi(request, url, env, runtime) {
     while (state.users.some((u) => String(u.trojanPassword || '') === candidateTrojan)) {
       candidateTrojan = randomPassword(14);
     }
-    let candidateSubToken = randomToken(16);
+    let candidateSubToken = randomStrongToken(24);
     while (state.users.some((u) => u.subToken === candidateSubToken)) {
-      candidateSubToken = randomToken(16);
+      candidateSubToken = randomStrongToken(24);
     }
 
     const newUser = normalizeUser({
@@ -901,7 +1123,7 @@ async function handleApi(request, url, env, runtime) {
     state.users = [...state.users, newUser];
     appendLog(state, 'user:add', `Pelanggan baru dibuat: ${newUser.name}`);
     const saved = await saveRuntimeState(env, state);
-    return json({ ...buildFullAdminPayload(saved, url.host, cfInfo), createdId: newUser.id });
+    return json({ ...buildFullAdminPayload(saved, url.host, cfInfo, env), createdId: newUser.id });
   }
 
   // ---- GET /api/users/:id/nodes ----
@@ -925,6 +1147,60 @@ async function handleApi(request, url, env, runtime) {
     });
   }
 
+  // ---- POST / DELETE /api/users/:id/press-pass ----
+  const userPressPassMatch = path.match(/^\/api\/users\/([^/]+)\/press-pass$/);
+  if (userPressPassMatch) {
+    const uid = safeDecodeURIComponent(userPressPassMatch[1], '');
+    const idx = state.users.findIndex((u) => u.id === uid);
+    if (idx === -1) return json({ ok: false, error: 'Pelanggan tidak ditemukan.' }, 404);
+
+    if (method === 'DELETE') {
+      const nextUsers = [...state.users];
+      nextUsers[idx] = { ...state.users[idx], pressPass: null };
+      state.users = nextUsers;
+      appendLog(state, 'user:press-pass-revoke', `Press Pass dicabut: ${nextUsers[idx].name}`);
+      const saved = await saveRuntimeState(env, state);
+      return json(buildFullAdminPayload(saved, url.host, cfInfo, env));
+    }
+
+    if (method === 'POST') {
+      const target = state.users[idx];
+      if (enrichUserView(target).status !== 'active') {
+        return json({ ok: false, error: 'Press Pass hanya dapat dibuat untuk pelanggan aktif.' }, 400);
+      }
+      const body = await readJsonBody(request);
+      if (body.__parseError) return json({ ok: false, error: body.__parseError }, 400);
+      const ttlMinutes = Math.max(1, Math.min(1440, Math.round(Number(body.ttlMinutes) || 15)));
+      const maxUses = Math.max(1, Math.min(5, Math.round(Number(body.maxUses) || 1)));
+      const now = Date.now();
+      const rawToken = randomStrongToken(24);
+      const expiresAt = now + ttlMinutes * 60_000;
+      const nextUsers = [...state.users];
+      nextUsers[idx] = {
+        ...target,
+        pressPass: {
+          hash: sha256Hex(rawToken),
+          issuedAt: now,
+          expiresAt,
+          maxUses,
+          uses: 0,
+        },
+      };
+      state.users = nextUsers;
+      appendLog(state, 'user:press-pass', `Press Pass sementara dibuat (${ttlMinutes}m, max ${maxUses}x): ${target.name}`);
+      const saved = await saveRuntimeState(env, state);
+      return json({
+        ...buildFullAdminPayload(saved, url.host, cfInfo, env),
+        pressPass: {
+          url: `https://${url.host}/sub/pass/${encodeURIComponent(rawToken)}`,
+          expiresAt,
+          maxUses,
+          ttlMinutes,
+        },
+      });
+    }
+  }
+
   // ---- PUT / DELETE / POST actions on /api/users/:id ----
   const userMatch = path.match(/^\/api\/users\/([^/]+)$/);
   if (userMatch) {
@@ -942,7 +1218,7 @@ async function handleApi(request, url, env, runtime) {
       state.users = nextUsers;
       appendLog(state, 'user:del', `Pelanggan dihapus: ${removed.name}`);
       const saved = await saveRuntimeState(env, state);
-      return json(buildFullAdminPayload(saved, url.host, cfInfo));
+      return json(buildFullAdminPayload(saved, url.host, cfInfo, env));
     }
 
     if (method === 'PUT' || method === 'POST') {
@@ -953,9 +1229,10 @@ async function handleApi(request, url, env, runtime) {
       const nextUsers = [...state.users];
       const doReset = body.action === 'reset_traffic' || Boolean(body.resetTraffic);
       const doRotate = body.action === 'rotate_keys' || Boolean(body.rotateKeys);
+      const doRevoke = body.action === 'revoke' || body.revoked === true;
+      const doUnrevoke = body.action === 'unrevoke' || (body.revoked === false && cur.revoked);
 
       if (doReset) {
-
         cur.usedUpBytes = 0;
         cur.usedDownBytes = 0;
         cur.connections = 0;
@@ -965,10 +1242,35 @@ async function handleApi(request, url, env, runtime) {
       } else if (doRotate) {
         cur.uuid = randomUUID();
         cur.trojanPassword = randomPassword(14);
-        cur.subToken = randomToken(16);
+        let nextTok = randomStrongToken(24);
+        while (state.users.some((u, i) => i !== idx && u.subToken === nextTok)) {
+          nextTok = randomStrongToken(24);
+        }
+        cur.subToken = nextTok;
+        cur.pressPass = null;
         nextUsers[idx] = normalizeUser(cur);
         state.users = nextUsers;
         appendLog(state, 'user:rotate', `Rotasi kunci keamanan: ${cur.name}`);
+      } else if (doRevoke) {
+        cur.revoked = true;
+        cur.revokedAt = Date.now();
+        cur.enabled = false;
+        cur.pressPass = null;
+        let nextTok = randomStrongToken(24);
+        while (state.users.some((u, i) => i !== idx && u.subToken === nextTok)) {
+          nextTok = randomStrongToken(24);
+        }
+        cur.subToken = nextTok;
+        nextUsers[idx] = normalizeUser(cur, true);
+        state.users = nextUsers;
+        appendLog(state, 'user:revoke', `Langganan dicabut & token diputar: ${cur.name}`);
+      } else if (doUnrevoke) {
+        cur.revoked = false;
+        cur.revokedAt = 0;
+        cur.enabled = body.enabled !== undefined ? Boolean(body.enabled) : true;
+        nextUsers[idx] = normalizeUser(cur, true);
+        state.users = nextUsers;
+        appendLog(state, 'user:unrevoke', `Langganan dipulihkan: ${cur.name}`);
       } else {
         const nextUuid = String(body.uuid || cur.uuid || '').trim().toLowerCase();
         const nextTrojan = String(body.trojanPassword || cur.trojanPassword || '').trim();
@@ -1017,7 +1319,7 @@ async function handleApi(request, url, env, runtime) {
       }
 
       const saved = await saveRuntimeState(env, state);
-      return json(buildFullAdminPayload(saved, url.host, cfInfo));
+      return json(buildFullAdminPayload(saved, url.host, cfInfo, env));
     }
   }
 
@@ -1029,7 +1331,7 @@ async function handleApi(request, url, env, runtime) {
     );
     appendLog(state, 'tgproxy', 'Kunci rahasia Proksi Telegram diperbarui');
     const saved = await saveRuntimeState(env, state);
-    return json(buildFullAdminPayload(saved, url.host, cfInfo));
+    return json(buildFullAdminPayload(saved, url.host, cfInfo, env));
   }
 
   // ---- POST /api/tools/parse-chain ----
@@ -1088,7 +1390,11 @@ async function handleApi(request, url, env, runtime) {
           : ['direct', 'proxyip', 'nat64'],
         gamingPreset: Boolean(state.settings.gamingPreset),
         gamingMlbbBypass: Boolean(state.settings.gamingPreset && state.settings.gamingBypassMlbb !== false),
+        udpBypassDirect: Boolean(state.settings.udpBypassDirect),
+        dohDailyLimitPerToken: Number(state.settings.dohDailyLimitPerToken) || DOH_DEFAULT_DAILY_LIMIT,
+        allowLegacyPressPass: Boolean(state.settings.allowLegacyPressPass),
         socksGamingReady: Boolean(state.settings.gamingPreset && isSocksChainProxy(state.settings.chainProxy)),
+        observability: buildObservabilitySummary(env),
         telemetry,
       },
       200,
@@ -1130,7 +1436,7 @@ async function handleApi(request, url, env, runtime) {
   if(path==='/api/admin/factory-reset'&&method==='POST'){
     const body=await readJsonBody(request);if(body.__parseError)return json({ok:false,error:body.__parseError},400);
     const backup=await resetWithReceipt(state,body);const saved=await saveRuntimeState(env,state);
-    return json({...buildFullAdminPayload(saved,url.host,cfInfo),backup});
+    return json({...buildFullAdminPayload(saved,url.host,cfInfo,env),backup});
   }
   // ---- GET /api/backup ----
   if (path === '/api/backup' && method === 'GET') {
@@ -1167,14 +1473,21 @@ async function handleApi(request, url, env, runtime) {
       return json({ ok: false, error: 'File cadangan tidak valid.' }, 400);
     }
     if (body.settings && typeof body.settings === 'object') {
-      state.settings = sanitizeSettings(body.settings, state.settings);
+      const restoredSettings = sanitizeSettings(body.settings, state.settings);
+      if (restoredSettings.stealthMode && restoredSettings.adminPath === '/panel') {
+        return json(
+          { ok: false, error: 'Cadangan mengaktifkan Stealth Mode dengan adminPath "/panel" yang tidak valid.' },
+          400
+        );
+      }
+      state.settings = restoredSettings;
     }
     if (Array.isArray(body.users) && body.users.length > 0) {
       state.users = body.users.slice(0, 200).map((u) => normalizeUser(u));
     }
     appendLog(state, 'restore', 'Cadangan berhasil dipulihkan');
     const saved = await saveRuntimeState(env, state);
-    return json(buildFullAdminPayload(saved, url.host, cfInfo));
+    return json(buildFullAdminPayload(saved, url.host, cfInfo, env));
   }
 
   // ---- POST /api/cf/config (Verify / Save / Clear Cloudflare API Token) ----
@@ -1411,16 +1724,38 @@ function buildAdminUserSummary(user, settings, host) {
   const v = enrichUserView(user);
   const subBase = `https://${host}/sub/${encodeURIComponent(v.subToken)}`;
   const quickMeta = computeQuickUserNodeMeta(v, settings, host);
+  const now = Date.now();
+  const pp = v.pressPass && typeof v.pressPass === 'object' ? v.pressPass : null;
+  const ppActive = Boolean(
+    !v.revoked &&
+    v.status === 'active' &&
+    pp &&
+    pp.expiresAt > now &&
+    (pp.uses || 0) < (pp.maxUses || 1)
+  );
+  const pressPassSummary = ppActive
+    ? {
+        active: true,
+        issuedAt: pp.issuedAt,
+        expiresAt: pp.expiresAt,
+        maxUses: pp.maxUses,
+        uses: pp.uses || 0,
+        remainingUses: Math.max(0, (pp.maxUses || 1) - (pp.uses || 0)),
+      }
+    : { active: false };
   return {
     id: v.id,
     name: v.name,
     note: v.note,
     enabled: v.enabled,
+    revoked: v.revoked,
+    revokedAt: v.revokedAt,
     status: v.status,
     uuid: v.uuid,
     trojanPassword: v.trojanPassword,
     trojanHash: v.trojanHash,
     subToken: v.subToken,
+    pressPass: pressPassSummary,
     trafficLimitGB: v.trafficLimitGB,
     usedUpBytes: v.usedUpBytes,
     usedDownBytes: v.usedDownBytes,
@@ -1437,6 +1772,7 @@ function buildAdminUserSummary(user, settings, host) {
     nodeCount: quickMeta.nodeCount,
     urls: {
       pressPass: subBase,
+      pressPassMode: settings?.allowLegacyPressPass ? 'legacy' : 'hardened',
       normalSub: `${subBase}?format=b64`,
       rawSub: `${subBase}?format=raw`,
       xrayFragmentSub: `${subBase}?format=xray`,
@@ -1450,7 +1786,17 @@ function buildAdminUserSummary(user, settings, host) {
   };
 }
 
-function buildFullAdminPayload(state, host, cf = null) {
+function buildObservabilitySummary(env = {}) {
+  return {
+    analyticsBound: hasAnalyticsEngine(env),
+    analyticsDataset: 'nightlines_metrics',
+    rateLimiterBound: hasRateLimiter(env),
+    vpcBound: hasVpcBinding(env),
+    dohCache: getDoHCacheStats(),
+  };
+}
+
+function buildFullAdminPayload(state, host, cf = null, env = {}) {
   const users = (state.users || []).map((u) => buildAdminUserSummary(u, state.settings, host));
   const totals = users.reduce(
     (acc, u) => {
@@ -1468,6 +1814,9 @@ function buildFullAdminPayload(state, host, cf = null) {
     state.settings.enableTgProxy !== false && state.settings.tgProxySecret
       ? buildTgProxyLinks(host, state.settings.tgProxySecret, state.settings.tgProxyDomain)
       : null;
+
+  let pinInfo = { pinned: false, source: 'none' };
+  try { pinInfo = resolveReleasePublicKey(env); } catch { pinInfo = { pinned: true, source: 'invalid' }; }
 
   return {
     ok: true,
@@ -1490,12 +1839,15 @@ function buildFullAdminPayload(state, host, cf = null) {
       repo: GITHUB_REPO,
       repoUrl: GITHUB_REPO_URL,
       currentVersion: PANEL_VERSION,
+      signaturePinned: pinInfo.pinned,
+      signaturePinSource: pinInfo.source,
     },
     tgProxy,
     users,
     initialNodes,
     totals,
     routeTelemetry: getRecentRouteTelemetry(),
+    observability: buildObservabilitySummary(env),
     logs: state.logs || [],
     ...(cf ? { cf } : {}),
   };
@@ -1504,17 +1856,24 @@ function buildFullAdminPayload(state, host, cf = null) {
 function findSubscriptionUser(runtime, token) {
   if (!token || !Array.isArray(runtime?.users)) return null;
   const low = token.toLowerCase();
-  return (
-    runtime.users.find(
-      (u) => u && (u.subToken === token || String(u.uuid || '').toLowerCase() === low)
-    ) || null
-  );
+  const tokenIsUuid = isValidUUID(token);
+  for (const u of runtime.users) {
+    if (!u || u.revoked) continue;
+    if (u.subToken && timingSafeEqualStr(u.subToken, token)) return u;
+    if (tokenIsUuid && u.uuid && timingSafeEqualStr(String(u.uuid).toLowerCase(), low)) return u;
+  }
+  return null;
 }
 
-function findActiveTokenUser(runtime, token) {
-  const u = findSubscriptionUser(runtime, token);
-  if (!u) return null;
-  return enrichUserView(u).status === 'active' ? u : null;
+function findActiveDoHTokenUser(runtime, token) {
+  if (!token || !Array.isArray(runtime?.users)) return null;
+  for (const u of runtime.users) {
+    if (!u || u.revoked) continue;
+    if (u.subToken && timingSafeEqualStr(u.subToken, token)) {
+      return enrichUserView(u).status === 'active' ? u : null;
+    }
+  }
+  return null;
 }
 
 async function isAuthenticated(request, runtime) {

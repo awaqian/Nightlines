@@ -469,10 +469,72 @@ let passed = 0;
   assert.equal(aeEvents.length, 1);
   assert.equal(aeEvents[0].indexes[0], 'ratelimit');
 
-  // 4c. Health endpoint reports binding status
+  // 4c. Health endpoint & doh-miss/sub-miss rate-limit analytics emit
   const hWith = await (await workerEntry.fetch(new Request('https://panel.example/health'), envWithRL, {})).json();
   assert.equal(hWith.rateLimiterBound, true);
   assert.equal(hWith.analyticsBound, true);
+
+  const dohDenyRes = await workerEntry.fetch(
+    new Request('https://panel.example/dns-query/invalid-token-123', {
+      headers: { 'cf-connecting-ip': '203.0.113.56' },
+    }),
+    envWithRL,
+    {}
+  );
+  assert.equal(dohDenyRes.status, 429);
+  const subDenyRes = await workerEntry.fetch(
+    new Request('https://panel.example/sub/invalid-token-123', {
+      headers: { 'cf-connecting-ip': '203.0.113.57' },
+    }),
+    envWithRL,
+    {}
+  );
+  assert.equal(subDenyRes.status, 429);
+  assert.equal(aeEvents.length, 3);
+  assert.equal(aeEvents[1].blobs[2], 'doh');
+  assert.equal(aeEvents[1].blobs[5], 'doh_rate_limited');
+  assert.equal(aeEvents[2].blobs[4], '/sub');
+  assert.equal(aeEvents[2].blobs[5], 'sub_rate_limited');
+
+  // 4c2. Authenticated /api/bootstrap & /api/routes expose observability summary (bound vs unbound)
+  const loginOk = await workerEntry.fetch(
+    new Request('https://panel.example/api/login', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://panel.example',
+        'cf-connecting-ip': '203.0.113.99',
+      },
+      body: JSON.stringify({ password: 'StrongPassword123!' }),
+    }),
+    { KV: kv },
+    {}
+  );
+  assert.equal(loginOk.status, 200);
+  const cookiePair = (loginOk.headers.get('set-cookie') || '').split(';')[0];
+  const bootBound = await (await workerEntry.fetch(
+    new Request('https://panel.example/api/bootstrap', { headers: { cookie: cookiePair } }),
+    envWithRL,
+    {}
+  )).json();
+  assert.equal(bootBound.observability?.analyticsBound, true);
+  assert.equal(bootBound.observability?.analyticsDataset, 'nightlines_metrics');
+  assert.equal(bootBound.observability?.rateLimiterBound, true);
+  assert(bootBound.observability?.dohCache && typeof bootBound.observability.dohCache.hits === 'number');
+
+  const routesBound = await (await workerEntry.fetch(
+    new Request('https://panel.example/api/routes', { headers: { cookie: cookiePair } }),
+    envWithRL,
+    {}
+  )).json();
+  assert.equal(routesBound.observability?.analyticsBound, true);
+  const routesUnbound = await (await workerEntry.fetch(
+    new Request('https://panel.example/api/routes', { headers: { cookie: cookiePair } }),
+    { KV: kv },
+    {}
+  )).json();
+  assert.equal(routesUnbound.observability?.analyticsBound, false);
+  assert.equal(routesUnbound.observability?.rateLimiterBound, false);
 
   // 4d. Fallback WITHOUT RATE_LIMITER (KV-only install) must NOT crash & still rate-limit after 6 failures
   clearLoginFailures('198.51.100.77');
@@ -687,11 +749,13 @@ let passed = 0;
   assert.equal(status.locationHint, 'apac');
   assert.equal(fetchCalled, false, 'coordinatorCall must invoke native RPC directly without stub.fetch');
 
-  // Verify wrangler.toml & wrangler.central.toml optional bindings and Smart Placement (no region/hint pin)
+  // Verify wrangler.toml & wrangler.central.toml active bindings and Smart Placement (no region/hint pin)
   for (const f of ['wrangler.toml', 'config/wrangler.central.toml']) {
     const txt = fs.readFileSync(f, 'utf8');
-    assert(txt.includes('[[ratelimits]]'), `${f} must document optional [[ratelimits]] binding`);
-    assert(txt.includes('[[analytics_engine_datasets]]'), `${f} must document optional [[analytics_engine_datasets]] binding`);
+    assert(/^\s*\[\[ratelimits\]\]/m.test(txt), `${f} must configure [[ratelimits]] binding`);
+    assert(/^\s*\[\[analytics_engine_datasets\]\]/m.test(txt), `${f} must activate [[analytics_engine_datasets]] binding`);
+    assert(/^\s*binding\s*=\s*"NL_ANALYTICS"/m.test(txt), `${f} must bind NL_ANALYTICS`);
+    assert(/^\s*dataset\s*=\s*"nightlines_metrics"/m.test(txt), `${f} must set dataset = "nightlines_metrics"`);
     const placementMatch = txt.match(/^\s*\[placement\]\s*\n([\s\S]*?)(?=^\s*\[|$)/m);
     assert(placementMatch, `${f} must contain a [placement] section`);
     const placementBody = placementMatch[1]

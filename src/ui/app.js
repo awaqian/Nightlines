@@ -93,6 +93,7 @@
     users: [],
     logs: [],
     routeTelemetry: null,
+    observability: null,
     vpcBound: null,
     selectedUserId: '',
     currentNodes: [],
@@ -1068,7 +1069,7 @@
       },
       settings: {
         enableVless: true, enableVmess: true, vmessSecurity: 'auto', enableTrojan: true, killSwitch: false,
-        gamingPreset: false, gamingRegion: 'sg-jp', gamingCloudfrontDomain: '', gamingUdpOverTcp: true, gamingBypassMlbb: true, tcpKeepAliveIdle: 100,
+        gamingPreset: false, gamingRegion: 'sg-jp', gamingCloudfrontDomain: '', gamingUdpOverTcp: true, gamingBypassMlbb: true, udpBypassDirect: false, tcpKeepAliveIdle: 100,
         wsPath: '/', earlyData: 2048,
         tlsPorts: [443, 8443, 2053, 2083, 2087, 2096],
         httpPorts: [80, 8080, 8880, 2052, 2082, 2086, 2095],
@@ -1088,11 +1089,11 @@
         tgProxySecret: '9f8e7d6c5b4a39281726354455667788',
         tgProxyDomain: '',
         enableFragment: true, fragmentPackets: 'tlshello', fragmentLength: '10-20', fragmentInterval: '10-20', enableNoise: false,
-        upstreamDoH: 'https://1.1.1.1/dns-query', remoteDnsMode: 'private-doh', directDns: '8.8.8.8',
+        upstreamDoH: 'https://1.1.1.1/dns-query', remoteDnsMode: 'private-doh', directDns: '8.8.8.8', dohDailyLimitPerToken: 2000,
         bypassIran: true, bypassLAN: true, bypassChina: false, bypassRussia: false,
         blockQuic: true, blockAds: true, blockAdult: false, sanctionBypass: true,
         customDirectDomains: [], customProxyDomains: ['chatgpt.com', 'claude.ai', 'gemini.google.com', 'docker.io', 'github.com'],
-        customBlockDomains: [], showSubInfoNodes: true, rootMode: 'panel', fallbackDomain: '', stealthMode: false, adminPath: '/panel'
+        customBlockDomains: [], showSubInfoNodes: true, allowLegacyPressPass: false, rootMode: 'panel', fallbackDomain: '', stealthMode: false, adminPath: '/panel'
       },
       users: [u1, u2],
       logs: [
@@ -1254,6 +1255,22 @@
         var u = ds.users.find(function (x) { return x.id === mNode[1]; }) || ds.users[0];
         return { ok: true, user: u, nodes: buildClientDemoNodes(u, ds.settings, ds.host) };
       }
+      var mPass = path.match(/^\/api\/users\/([^/]+)\/press-pass$/);
+      if (mPass) {
+        var pIdx = ds.users.findIndex(function (x) { return x.id === mPass[1]; });
+        if (pIdx >= 0 && method === 'DELETE') {
+          ds.users[pIdx].pressPass = { active: false };
+          return JSON.parse(JSON.stringify(ds));
+        }
+        if (pIdx >= 0 && method === 'POST') {
+          var expAt = Date.now() + 15 * 60000;
+          ds.users[pIdx].pressPass = { active: true, issuedAt: Date.now(), expiresAt: expAt, maxUses: 1, uses: 0, remainingUses: 1 };
+          return Object.assign({
+            ok: true,
+            pressPass: { url: 'https://' + ds.host + '/sub/pass/demo_' + randPass(20), expiresAt: expAt, maxUses: 1, ttlMinutes: 15 }
+          }, JSON.parse(JSON.stringify(ds)));
+        }
+      }
       var mUser = path.match(/^\/api\/users\/([^/]+)$/);
       if (mUser) {
         var idx = ds.users.findIndex(function (x) { return x.id === mUser[1]; });
@@ -1261,8 +1278,13 @@
           if (ds.users.length > 1) ds.users.splice(idx, 1);
         } else if (idx >= 0 && method === 'PUT') {
           if (body.resetTraffic) ds.users[idx].usedBytes = 0;
-          if (body.rotateKeys) { ds.users[idx].uuid = uuid4(); ds.users[idx].trojanPassword = randPass(14); }
-          if (body.enabled !== undefined) { ds.users[idx].enabled = body.enabled; ds.users[idx].status = body.enabled ? 'active' : 'paused'; }
+          if (body.rotateKeys) { ds.users[idx].uuid = uuid4(); ds.users[idx].trojanPassword = randPass(14); ds.users[idx].pressPass = { active: false }; }
+          if (body.action === 'revoke' || body.revoked === true) {
+            ds.users[idx].revoked = true; ds.users[idx].enabled = false; ds.users[idx].status = 'revoked'; ds.users[idx].pressPass = { active: false };
+          } else if (body.action === 'unrevoke' || (body.revoked === false && ds.users[idx].revoked)) {
+            ds.users[idx].revoked = false; ds.users[idx].enabled = true; ds.users[idx].status = 'active';
+          }
+          if (body.enabled !== undefined && !ds.users[idx].revoked) { ds.users[idx].enabled = body.enabled; ds.users[idx].status = body.enabled ? 'active' : 'paused'; }
           if (body.name) ds.users[idx].name = body.name;
           if (body.note !== undefined) ds.users[idx].note = body.note;
           if (body.trafficLimitGB !== undefined) {
@@ -1320,6 +1342,23 @@
           vpcBound: false,
           chainMode: ds.settings.chainProxy ? 'primary' : 'direct',
           order: ds.settings.chainProxy ? ['chain'] : ['direct', 'proxyip', 'nat64'],
+          udpBypassDirect: Boolean(ds.settings.udpBypassDirect),
+          dohDailyLimitPerToken: Number(ds.settings.dohDailyLimitPerToken) || 2000,
+          allowLegacyPressPass: Boolean(ds.settings.allowLegacyPressPass),
+          observability: {
+            analyticsBound: false,
+            analyticsDataset: 'nightlines_metrics',
+            rateLimiterBound: false,
+            vpcBound: false,
+            dohCache: {
+              hits: 0,
+              misses: 0,
+              wireEntries: 0,
+              jsonEntries: 0,
+              proxyRttEntries: 0,
+              quota: { allowed: 0, blockedDaily: 0, blockedBurst: 0, blockedOversize: 0, trackedTokens: 0 }
+            }
+          },
           telemetry: STATE.routeTelemetry || { counts: { direct: 0, chain: 0, proxyip: 0, nat64: 0, none: 0 }, recent: [] }
         };
       }
@@ -1440,6 +1479,7 @@
       STATE.users = data.users || [];
       STATE.logs = data.logs || [];
       STATE.routeTelemetry = data.routeTelemetry || null;
+      if (data.observability) STATE.observability = data.observability;
       $('demo-badge').hidden = !STATE.isDemo;
 
       if (!STATE.selectedUserId || !STATE.users.some(function (u) { return u.id === STATE.selectedUserId; })) {
@@ -1452,6 +1492,7 @@
       renderUsersLedger();
       renderActivityLogs();
       updateTelemetryKpis();
+      renderObservabilityPanel();
       syncCfQuotaUI();
       syncGhUpdaterUI(data.version);
       scheduleReleaseNotice(data.version,data.installedChanges);
@@ -1654,6 +1695,7 @@
 
   $('sel-user').addEventListener('change', function () {
     STATE.selectedUserId = $('sel-user').value;
+    STATE.issuedTempPass = null;
     loadUserNodes(STATE.selectedUserId);
   });
 
@@ -1672,8 +1714,8 @@
   }
 
   function statusBadgeHtml(st) {
-    var mapFa = { active: 'Aktif · Jalur Terbuka', paused: 'Dijeda', expired: 'Kedaluwarsa', quota: 'Kuota Habis' };
-    var mapEn = { active: 'ACTIVE', paused: 'PAUSED', expired: 'EXPIRED', quota: 'QUOTA FULL' };
+    var mapFa = { active: 'Aktif · Jalur Terbuka', paused: 'Dijeda', expired: 'Kedaluwarsa', quota: 'Kuota Habis', revoked: 'Dicabut' };
+    var mapEn = { active: 'ACTIVE', paused: 'PAUSED', expired: 'EXPIRED', quota: 'QUOTA FULL', revoked: 'REVOKED' };
     var cls = st === 'active' ? 'badge ok' : 'badge bad';
     return '<span class="' + cls + '">' + esc(tr(mapFa[st] || st, mapEn[st] || st)) + '</span>';
   }
@@ -1750,6 +1792,21 @@
 
     var base = currentSubscriptionUrl(u,'b64');
     $('open-pass').href = '/sub/' + encodeURIComponent(u.subToken);
+    if ($('temp-pass-box') && $('temp-pass-meta')) {
+      var tp = STATE.issuedTempPass && STATE.issuedTempPass.userId === u.id ? STATE.issuedTempPass : null;
+      var ppInfo = u.pressPass && u.pressPass.active ? u.pressPass : null;
+      if (tp || ppInfo) {
+        $('temp-pass-box').hidden = false;
+        if (tp) {
+          $('temp-pass-meta').textContent = tp.url + ' (' + tr('berlaku 15 menit · sekali pakai', '15m TTL · one-time') + ')';
+        } else {
+          $('temp-pass-meta').textContent = tr('Press Pass aktif (sisa ' + ppInfo.remainingUses + 'x hingga ' + new Date(ppInfo.expiresAt).toISOString().slice(11, 16) + ' UTC). Buat ulang untuk menyalin tautan baru.', 'Active Press Pass (' + ppInfo.remainingUses + 'x left until ' + new Date(ppInfo.expiresAt).toISOString().slice(11, 16) + ' UTC). Re-issue to copy a new URL.');
+        }
+        if ($('btn-copy-temp-pass')) $('btn-copy-temp-pass').hidden = !tp;
+      } else {
+        $('temp-pass-box').hidden = true;
+      }
+    }
     syncTgLinksUI();
 
     STATE.currentQrText = base;
@@ -1804,6 +1861,44 @@
     $('dash-tg-copy').onclick = function () {
       var tg = computeTgLinks(false);
       if (tg.tmeUrl) copyText(tg.tmeUrl, 'Tautan Proksi Telegram', 'Telegram Proxy URL');
+    };
+  }
+  if ($('btn-issue-press-pass')) {
+    $('btn-issue-press-pass').onclick = async function () {
+      var u = getSelectedUser();
+      if (!u) return;
+      try {
+        var res = await api('/api/users/' + encodeURIComponent(u.id) + '/press-pass', 'POST', { ttlMinutes: 15, maxUses: 1 });
+        if (res.pressPass && res.pressPass.url) {
+          STATE.issuedTempPass = { userId: u.id, url: res.pressPass.url, expiresAt: res.pressPass.expiresAt };
+          copyText(res.pressPass.url, 'Tautan Press Pass sementara', 'Temporary Press Pass URL');
+        }
+        ingestBootstrap(res);
+      } catch (err) {
+        showToast(err.message, err.message);
+      }
+    };
+  }
+  if ($('btn-copy-temp-pass')) {
+    $('btn-copy-temp-pass').onclick = function () {
+      var u = getSelectedUser();
+      if (u && STATE.issuedTempPass && STATE.issuedTempPass.userId === u.id) {
+        copyText(STATE.issuedTempPass.url, 'Tautan Press Pass sementara', 'Temporary Press Pass URL');
+      }
+    };
+  }
+  if ($('btn-revoke-temp-pass')) {
+    $('btn-revoke-temp-pass').onclick = async function () {
+      var u = getSelectedUser();
+      if (!u) return;
+      try {
+        var res = await api('/api/users/' + encodeURIComponent(u.id) + '/press-pass', 'DELETE');
+        STATE.issuedTempPass = null;
+        ingestBootstrap(res);
+        showToast('Press Pass dicabut', 'Press Pass revoked');
+      } catch (err) {
+        showToast(err.message, err.message);
+      }
     };
   }
 
@@ -1885,9 +1980,10 @@
         '<div class="actions" style="margin-top:4px">' +
           '<button class="btn primary sm-btn u-act-sub" type="button">' + svgIcon('qr', 'ic-sm') + '<span>' + esc(tr('Tautan & QR', 'LINKS & QR')) + '</span></button>' +
           '<button class="btn ghost sm-btn u-act-edit" type="button">' + esc(tr('Sunting', 'EDIT')) + '</button>' +
-          '<button class="btn ghost sm-btn u-act-toggle" type="button">' + esc(u.enabled ? tr('Jeda', 'PAUSE') : tr('Aktifkan', 'RESUME')) + '</button>' +
+          (u.revoked ? '' : '<button class="btn ghost sm-btn u-act-toggle" type="button">' + esc(u.enabled ? tr('Jeda', 'PAUSE') : tr('Aktifkan', 'RESUME')) + '</button>') +
           '<button class="btn ghost sm-btn u-act-reset" type="button">' + esc(tr('Reset Kuota', 'RESET GB')) + '</button>' +
           '<button class="btn ghost sm-btn u-act-rot" type="button">' + esc(tr('Putar Kunci', 'ROTATE KEYS')) + '</button>' +
+          '<button class="btn ghost sm-btn u-act-revoke" type="button">' + esc(u.revoked ? tr('Pulihkan', 'UNREVOKE') : tr('Cabut', 'REVOKE')) + '</button>' +
           (STATE.users.length > 1
             ? '<button class="btn danger sm-btn u-act-del" type="button">' + esc(tr('Hapus', 'DELETE')) + '</button>'
             : '') +
@@ -1914,15 +2010,18 @@
         $('uf-submit-en').textContent = 'UPDATE SUBSCRIBER';
         $('f-user').scrollIntoView({ behavior: 'smooth', block: 'center' });
       };
-      card.querySelector('.u-act-toggle').onclick = async function () {
-        try {
-          var r = await api('/api/users/' + encodeURIComponent(u.id), 'PUT', { enabled: !u.enabled });
-          ingestBootstrap(r);
-          showToast('Status pelanggan diperbarui', 'Status updated');
-        } catch (err) {
-          showToast(err.message, err.message);
-        }
-      };
+      var toggleBtn = card.querySelector('.u-act-toggle');
+      if (toggleBtn) {
+        toggleBtn.onclick = async function () {
+          try {
+            var r = await api('/api/users/' + encodeURIComponent(u.id), 'PUT', { enabled: !u.enabled });
+            ingestBootstrap(r);
+            showToast('Status pelanggan diperbarui', 'Status updated');
+          } catch (err) {
+            showToast(err.message, err.message);
+          }
+        };
+      }
       card.querySelector('.u-act-reset').onclick = async function () {
         try {
           var r = await api('/api/users/' + encodeURIComponent(u.id), 'PUT', { resetTraffic: true });
@@ -1935,8 +2034,19 @@
       card.querySelector('.u-act-rot').onclick = async function () {
         try {
           var r = await api('/api/users/' + encodeURIComponent(u.id), 'PUT', { rotateKeys: true });
+          if (STATE.issuedTempPass && STATE.issuedTempPass.userId === u.id) STATE.issuedTempPass = null;
           ingestBootstrap(r);
           showToast('UUID, sandi Trojan, dan token telah diputar', 'Keys rotated');
+        } catch (err) {
+          showToast(err.message, err.message);
+        }
+      };
+      card.querySelector('.u-act-revoke').onclick = async function () {
+        try {
+          var r = await api('/api/users/' + encodeURIComponent(u.id), 'PUT', { action: u.revoked ? 'unrevoke' : 'revoke' });
+          if (STATE.issuedTempPass && STATE.issuedTempPass.userId === u.id) STATE.issuedTempPass = null;
+          ingestBootstrap(r);
+          showToast(u.revoked ? 'Langganan dipulihkan' : 'Langganan dicabut', u.revoked ? 'Subscription restored' : 'Subscription revoked');
         } catch (err) {
           showToast(err.message, err.message);
         }
@@ -1982,6 +2092,7 @@
     if ($('s-gaming-cf-domain')) $('s-gaming-cf-domain').value = s.gamingCloudfrontDomain || '';
     if ($('s-gaming-uot')) $('s-gaming-uot').checked = s.gamingUdpOverTcp !== false;
     if ($('s-gaming-mlbb-bypass')) $('s-gaming-mlbb-bypass').checked = s.gamingBypassMlbb !== false;
+    if ($('s-udp-bypass-direct')) $('s-udp-bypass-direct').checked = Boolean(s.udpBypassDirect);
     if ($('s-tcp-keepalive')) $('s-tcp-keepalive').value = String(s.tcpKeepAliveIdle != null ? s.tcpKeepAliveIdle : (s.gamingPreset ? 30 : 100));
     syncGamingBadge();
 
@@ -2035,6 +2146,7 @@
     $('s-updoh').value = s.upstreamDoH || 'https://1.1.1.1/dns-query';
     $('s-remotedns').value = s.remoteDnsMode || 'private-doh';
     $('s-directdns').value = s.directDns || '8.8.8.8';
+    if ($('s-doh-daily-limit')) $('s-doh-daily-limit').value = String(s.dohDailyLimitPerToken || 2000);
 
     $('r-ir').checked = Boolean(s.bypassIran);
     $('r-lan').checked = Boolean(s.bypassLAN);
@@ -2053,6 +2165,7 @@
     $('s-fallback').value = s.fallbackDomain || '';
     if ($('s-stealth')) $('s-stealth').checked = Boolean(s.stealthMode);
     if ($('s-adminpath')) $('s-adminpath').value = s.adminPath || '/panel';
+    if ($('s-allow-legacy-pass')) $('s-allow-legacy-pass').checked = Boolean(s.allowLegacyPressPass);
     $('s-infonodes').checked = true;
   }
 
@@ -2082,6 +2195,7 @@
       gamingCloudfrontDomain: $('s-gaming-cf-domain') ? $('s-gaming-cf-domain').value.trim() : '',
       gamingUdpOverTcp: $('s-gaming-uot') ? $('s-gaming-uot').checked : true,
       gamingBypassMlbb: $('s-gaming-mlbb-bypass') ? $('s-gaming-mlbb-bypass').checked : true,
+      udpBypassDirect: $('s-udp-bypass-direct') ? $('s-udp-bypass-direct').checked : false,
       tcpKeepAliveIdle: $('s-tcp-keepalive') ? Number($('s-tcp-keepalive').value) || 100 : 100,
       tlsPorts: ports,
       httpPorts: hPorts,
@@ -2126,6 +2240,7 @@
       upstreamDoH: $('s-updoh').value,
       remoteDnsMode: $('s-remotedns').value,
       directDns: $('s-directdns').value.trim() || '8.8.8.8',
+      dohDailyLimitPerToken: $('s-doh-daily-limit') ? (Math.max(50, Math.min(10000, Math.round(Number($('s-doh-daily-limit').value) || 2000)))) : 2000,
 
       bypassIran: $('r-ir').checked,
       bypassLAN: $('r-lan').checked,
@@ -2144,6 +2259,7 @@
       fallbackDomain: $('s-fallback').value.trim(),
       stealthMode: $('s-stealth') ? $('s-stealth').checked : false,
       adminPath: $('s-adminpath') ? ($('s-adminpath').value.trim() || '/panel') : '/panel',
+      allowLegacyPressPass: $('s-allow-legacy-pass') ? Boolean($('s-allow-legacy-pass').checked) : false,
       showSubInfoNodes: true
     };
   }
@@ -2537,16 +2653,62 @@
     try {
       var r = await api('/api/routes', 'GET');
       STATE.vpcBound = Boolean(r && r.vpcBound);
+      if (r && r.observability) STATE.observability = r.observability;
       if (r && r.telemetry) {
         STATE.routeTelemetry = r.telemetry;
         renderRouteTelemetryUI(STATE.routeTelemetry);
       }
+      renderObservabilityPanel();
       syncChainModeUI();
     } catch (e) {
       /* ignore transient route status fetch errors */
     } finally {
       _routesFetching = false;
     }
+  }
+
+  function renderObservabilityPanel() {
+    var obs = STATE.observability || {};
+    var aeEl = $('obs-ae-status');
+    var rlEl = $('obs-rl-status');
+    var dohEl = $('obs-doh-cache');
+    var usageEl = $('obs-usage-totals');
+    var sumEl = $('obs-route-summary');
+    if (aeEl) {
+      aeEl.textContent = obs.analyticsBound
+        ? ('BOUND · ' + (obs.analyticsDataset || 'nightlines_metrics'))
+        : tr('UNBOUND (aktif saat deploy)', 'UNBOUND (active on deploy)');
+    }
+    if (rlEl) {
+      rlEl.textContent = obs.rateLimiterBound ? 'BOUND' : 'FALLBACK';
+    }
+    if (dohEl) {
+      var dc = obs.dohCache || {};
+      var dq = dc.quota || {};
+      dohEl.textContent = (dc.hits || 0) + ' / ' + (dc.misses || 0) + ' (' + (dq.allowed || 0) + ' ok)';
+    }
+    if (usageEl) {
+      var users = STATE.users || [];
+      var activeCount = users.filter(function (u) { return u.status === 'active'; }).length;
+      var totalConn = users.reduce(function (acc, u) { return acc + (u.connections || 0); }, 0);
+      var totalB = users.reduce(function (acc, u) { return acc + (u.usedBytes || 0); }, 0);
+      usageEl.textContent = activeCount + '/' + users.length + ' · ' + totalConn + ' · ' + formatBytes(totalB);
+    }
+    if (sumEl) {
+      var tel = STATE.routeTelemetry || {};
+      var c = tel.counts || { direct: 0, chain: 0, proxyip: 0, nat64: 0, none: 0 };
+      var note = obs.analyticsBound
+        ? 'NL_ANALYTICS: active'
+        : tr('NL_ANALYTICS: aktif setelah deploy Worker dengan binding', 'NL_ANALYTICS: active after Worker deploy with binding');
+      sumEl.textContent = 'routes: direct ' + (c.direct || 0) + ' · chain ' + (c.chain || 0) + ' · proxyip ' + (c.proxyip || 0) + ' · nat64 ' + (c.nat64 || 0) + ' · fail ' + (c.none || 0) + ' | ' + note;
+    }
+  }
+
+  if ($('btn-obs-refresh')) {
+    $('btn-obs-refresh').onclick = function () {
+      refreshRoutesStatus();
+      renderObservabilityPanel();
+    };
   }
 
   function renderRouteTelemetryUI(tel) {

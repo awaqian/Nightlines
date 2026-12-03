@@ -16,16 +16,16 @@ class_name = "NightlinesCoordinator"
 tag = "nightlines-central-v1"
 new_sqlite_classes = ["NightlinesCoordinator"]
 
-# Optional: Native Workers Rate Limiting API (Wrangler v4 `[[ratelimits]]`).
-# [[ratelimits]]
-# name = "RATE_LIMITER"
-# namespace_id = "1001"
-# simple = { limit = 10, period = 60 }
+# Native Workers Rate Limiting API (Wrangler v4 `[[ratelimits]]`, Free-tier eligible).
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
 
-# Optional: Workers Analytics Engine.
-# [[analytics_engine_datasets]]
-# binding = "NL_ANALYTICS"
-# dataset = "nightlines_metrics"
+# Workers Analytics Engine (100k data points/day free tier; active upon next deploy).
+[[analytics_engine_datasets]]
+binding = "NL_ANALYTICS"
+dataset = "nightlines_metrics"
 
 [observability]
 enabled = false

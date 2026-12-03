@@ -1,4 +1,4 @@
-# Nightlines v1.2.0
+# Nightlines v1.3.0
 
 Panel proxy multi-protokol serverless (VLESS WebSocket/XHTTP, VMess AEAD, Trojan, Private DoH, dan Telegram Web Proxy) untuk Cloudflare Workers & Pages. Gratis, sumber terbuka, dan dibundel menjadi satu file ES Module di bawah 1 MiB.
 
@@ -10,7 +10,7 @@ Panel proxy multi-protokol serverless (VLESS WebSocket/XHTTP, VMess AEAD, Trojan
   - **VLESS** (WebSocket dan XHTTP/SplitHTTP `stream-one` / `packet-up` dengan XMUX dan `downloadSettings` asimetris, TLS/non-TLS, Early Data, XUDP/UoT).
   - **VMess AEAD** (`alterId=0`: `auto`, `aes-128-gcm`, `chacha20-poly1305`, `none`) dengan tabel KDF ter-memoisasi.
   - **Trojan** (autentikasi SHA-224 over WebSocket).
-  - **Generator Langganan:** Raw URI, Base64, Xray JSON (Fragment, XHTTP/XMUX, ECH On/Off), Sing-box JSON, Clash/Mihomo YAML (`url-test` lazy 5 menit), profil `?profile=ech-on` / `?profile=ech-off-frag` / `?profile=xhttp`, serta halaman Press Pass (`/sub/<token>`).
+  - **Generator Langganan:** Raw URI, Base64, Xray JSON (Fragment, XHTTP/XMUX, ECH On/Off, `udpBypassDirect`), Sing-box JSON, Clash/Mihomo YAML (`url-test` lazy 5 menit), profil `?profile=ech-on` / `?profile=ech-off-frag` / `?profile=xhttp`, status-only `/sub/<token>`, serta **Press Pass sementara sekali pakai** (`/sub/pass/<token>`).
 - **Routing & Primary Outbound Chain (Fail-Closed):**
   - Saat **Outbound Chain** diisi, 100% trafik keluar dialirkan secara eksklusif melalui chain (`SOCKS4/4a`, `SOCKS5/5h`, atau `HTTPS CONNECT` dengan TLS wajib) tanpa fallback ke Direct, ProxyIP, maupun NAT64 sehingga IP Worker tidak bocor. Mendukung impor URI, Clash YAML, Sing-box JSON, dan Xray JSON.
   - Saat Outbound Chain kosong, rute standar berjalan berurutan: `Direct -> ProxyIP -> NAT64` dengan cache jalur mati 60 detik (`caches.default`).
@@ -24,7 +24,7 @@ Panel proxy multi-protokol serverless (VLESS WebSocket/XHTTP, VMess AEAD, Trojan
   - Binding opsional Native Workers Rate Limiting (`[[ratelimits]]`) dan Workers Analytics Engine (`[[analytics_engine_datasets]]`) dengan fallback penuh saat tidak dikonfigurasi.
 - **Keamanan & Alat Bawaan:**
   - Enkripsi `cfApi.token` at-rest (AES-256-GCM), proteksi CSRF/CSP/`SameSite=Strict`, Mode Stealth dengan `adminPath` kustom, dan Self-Updater dengan verifikasi tanda tangan Ed25519 (fail-closed) + SHA-256.
-  - **Private DoH** (`/dns-query/<token>`, RFC 8484 + JSON dengan cache in-memory), **Official Telegram Web Proxy**, **WARP / AmneziaWG / WARP-on-WARP Workshop**, dan **Network Lab** (`/tools/network-lab` serta berkas offline `Nightlines-Network-Lab.html`).
+  - **Private DoH Pemakaian Terbatas** (`/dns-query/<token>`, RFC 8484 + JSON dengan cache in-memory, batas 4 KiB, serta kuota harian/burst per token — khusus 1–2 klien/Remote DNS, bukan DNS seluruh rumah/router), **Official Telegram Web Proxy**, **WARP / AmneziaWG / WARP-on-WARP Workshop**, dan **Network Lab** (`/tools/network-lab` serta berkas offline `Nightlines-Network-Lab.html`).
 
 ## Instalasi / Installation
 
@@ -59,7 +59,7 @@ npx wrangler deploy
 
 ## Mode Standalone vs Mode +VPS
 
-Nightlines v1.2.0 mendukung dua mode operasi outbound yang dapat diganti langsung dari panel admin (`/panel` → kartu **Outbound: ProxyIP, NAT64 & Chain**):
+Nightlines v1.3.0 mendukung dua mode operasi outbound yang dapat diganti langsung dari panel admin (`/panel` → kartu **Outbound: ProxyIP, NAT64 & Chain**):
 
 | Aspek | Mode Standalone (Default) | Mode +VPS (Cloady / VPS) |
 | --- | --- | --- |

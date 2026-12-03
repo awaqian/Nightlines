@@ -700,6 +700,35 @@
         </div>
       </div>
 
+      <div class="card card-subtle" id="obs-summary-card" style="margin-bottom:14px">
+        <div class="stat-strip" style="margin-bottom:10px">
+          <p class="kicker" style="margin:0"><svg class="ic"><use href="#i-radar"/></svg><span class="en">OBSERVABILITY &amp; USAGE SUMMARY</span></p>
+          <button class="btn ghost sm-btn" id="btn-obs-refresh" type="button">
+            <svg class="ic ic-sm"><use href="#i-refresh"/></svg>
+            <span class="en">REFRESH</span>
+          </button>
+        </div>
+        <div class="telemetry-kpis">
+          <div class="kpi-box">
+            <span><span class="en">ANALYTICS ENGINE</span></span>
+            <b id="obs-ae-status">—</b>
+          </div>
+          <div class="kpi-box">
+            <span><span class="en">RATE LIMITER</span></span>
+            <b id="obs-rl-status">—</b>
+          </div>
+          <div class="kpi-box">
+            <span><span class="en">DOH CACHE</span></span>
+            <b id="obs-doh-cache">0 / 0</b>
+          </div>
+          <div class="kpi-box">
+            <span><span class="en">SUBSCRIBERS / CONN</span></span>
+            <b id="obs-usage-totals">0/0 · 0</b>
+          </div>
+        </div>
+        <div class="chain-route-telemetry" id="obs-route-summary" dir="ltr">routes: direct 0 · chain 0 · proxyip 0 · nat64 0 · fail 0 | NL_ANALYTICS aktif setelah deploy Worker dengan binding</div>
+      </div>
+
 <div class="overview-launchpad" aria-label="Quick navigation"><button class="launch-card" type="button" data-jump="lab"><svg class="ic" aria-hidden="true"><use href="#i-radar"/></svg><span><strong><span class="en">NETWORK LAB</span></strong><small class="fa">DNS, IP, dan respons nyata dari jalur Anda</small></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-external"/></svg></button><button class="launch-card" type="button" data-jump="workshop"><svg class="ic" aria-hidden="true"><use href="#i-shield"/></svg><span><strong><span class="en">WARP WORKSHOP</span></strong><small class="fa">Akun pribadi, konfigurasi, dan ekspor mandiri</small></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-external"/></svg></button><button class="launch-card" type="button" data-jump="net"><svg class="ic" aria-hidden="true"><use href="#i-sliders"/></svg><span><strong><span class="en">CONNECTION SETTINGS</span></strong><small class="fa">Protokol, TLS, Fragment, dan keluaran Worker</small></span><svg class="ic ic-sm" aria-hidden="true"><use href="#i-external"/></svg></button></div>
       <div class="cols">
         <div class="card">
@@ -754,7 +783,21 @@
               <span class="en">SUBSCRIBER PAGE</span>
               <svg class="ic ic-sm"><use href="#i-external"/></svg>
             </a>
+            <button class="btn ghost sm-btn" id="btn-issue-press-pass" type="button">
+              <svg class="ic ic-sm"><use href="#i-shield"/></svg>
+              <span class="en">TEMP PRESS PASS</span>
+            </button>
           </div>
+          <div id="temp-pass-box" class="card card-subtle" style="margin-top:8px;padding:10px" hidden>
+            <p class="mono sm" id="temp-pass-meta" style="margin:0 0 6px;word-break:break-all"></p>
+            <div class="actions">
+              <button class="btn primary sm-btn" id="btn-copy-temp-pass" type="button"><span class="en">COPY TEMP PRESS PASS</span></button>
+              <button class="btn danger sm-btn" id="btn-revoke-temp-pass" type="button"><span class="en">REVOKE PASS</span></button>
+            </div>
+          </div>
+          <p class="hint">
+            <span class="en">Permanent <code>/sub/&lt;token&gt;</code> browser pages only display subscriber status by default. Issue a one-time <b>Temp Press Pass</b> (<code>/sub/pass/&lt;token&gt;</code>) to share a full node card safely.</span>
+          </p>
           <p class="hint">
             
             <span class="en">Normal carries URI-compatible IP, port, WS path and TLS fingerprint settings. Fragment remains a separate JSON config for compatible clients; a standard URI cannot reliably carry true Fragment. Advisor changes reach Normal after Apply &amp; Save.</span>
@@ -1351,6 +1394,15 @@
           </div>
           <div>
             <label class="chk">
+              <input id="s-udp-bypass-direct" type="checkbox"/>
+              <span>
+                <span class="fa"><strong>Bypass Direct Semua UDP Non-DNS</strong> (alirkan trafik UDP selain port 53 &amp; QUIC terblokir langsung ke DIRECT; cocok untuk game/VoIP di atas Worker TCP-only)</span>
+                <span class="en"><strong>Direct Bypass All Non-DNS UDP</strong> (route UDP traffic excluding port 53 &amp; blocked QUIC directly; ideal for gaming/VoIP on TCP-only Workers)</span>
+              </span>
+            </label>
+          </div>
+          <div>
+            <label class="chk">
               <input id="s-gaming-uot" type="checkbox"/>
               <span>
                 <span class="fa"><strong>UDP-over-TCP (XUDP) via VLESS</strong> pada Sing-box, Clash/Mihomo &amp; URI klien pendukung</span>
@@ -1450,6 +1502,11 @@
             <div>
               <label class="fld-label" for="s-directdns"><span class="en">DIRECT DOMESTIC DNS</span></label>
               <input id="s-directdns" dir="ltr" type="text" value="8.8.8.8">
+            </div>
+            <div>
+              <label class="fld-label" for="s-doh-daily-limit"><span class="en">PRIVATE DoH DAILY LIMIT / TOKEN (50–10000)</span></label>
+              <input id="s-doh-daily-limit" dir="ltr" type="number" min="50" max="10000" value="2000">
+              <p class="hint" style="margin-top:4px"><span class="en">Limited personal/client usage only (1–2 devices or proxy Remote DNS). Do NOT use Private DoH for whole-home/router DNS on Cloudflare Free Plan.</span></p>
             </div>
           </div>
 
@@ -1575,6 +1632,12 @@
             <div style="margin-top:10px">
               <label class="fld-label" for="s-adminpath"><span class="en">CUSTOM ADMIN PATH (DEFAULT <code>/panel</code>)</span></label>
               <input id="s-adminpath" dir="ltr" type="text" placeholder="/panel">
+            </div>
+            <div style="margin-top:10px">
+              <label class="chk">
+                <input type="checkbox" id="s-allow-legacy-pass">
+                <span><span class="en">Allow legacy permanent Press Pass on <code>/sub/&lt;token&gt;</code> (default OFF; keep OFF and use one-time <code>/sub/pass/&lt;token&gt;</code>)</span></span>
+              </label>
             </div>
             <div style="margin-top:10px">
               <label class="chk">

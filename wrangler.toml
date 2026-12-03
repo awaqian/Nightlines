@@ -13,18 +13,18 @@ id = "00000000000000000000000000000000"
 [vars]
 PROXYIP = ""
 
-# Optional: Native Workers Rate Limiting API (Wrangler v4 `[[ratelimits]]`).
-# When omitted, Nightlines falls back to DO/isolate login rate limiting.
-# [[ratelimits]]
-# name = "RATE_LIMITER"
-# namespace_id = "1001"
-# simple = { limit = 10, period = 60 }
+# Native Workers Rate Limiting API (Wrangler v4 `[[ratelimits]]`, Free-tier eligible).
+# When omitted in custom/Dashboard deploys, Nightlines falls back to DO/isolate login rate limiting.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
 
-# Optional: Workers Analytics Engine (100k data points/day free tier).
-# When omitted, Nightlines performs a zero-cost no-op without KV writes.
-# [[analytics_engine_datasets]]
-# binding = "NL_ANALYTICS"
-# dataset = "nightlines_metrics"
+# Workers Analytics Engine (100k data points/day free tier).
+# Binding becomes active upon next deploy with this config; when omitted in Dashboard deploys, Nightlines performs a zero-cost no-op.
+[[analytics_engine_datasets]]
+binding = "NL_ANALYTICS"
+dataset = "nightlines_metrics"
 
 # Optional: Workers VPC Networks binding for zero-port outbound SOCKS chain over Cloudflare Tunnel.
 # Plaintext TCP only (SOCKS4/4a/5/5h; HTTPS chain is rejected when VPC mode is active).
