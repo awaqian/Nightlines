@@ -1,6 +1,7 @@
 import {PANEL_VERSION} from './version.js';
 import {mergeCommit} from './state-commit.js';
 import {hasCoordinator,coordinatorCall} from './coordinator.js';
+import { parseExternalVpsNodes } from './hybrid-nodes.js';
 /**
  * NIGHTLINES — State & KV Storage Layer (CPU-optimized, locked NIGHTLINES identity).
  */
@@ -78,6 +79,15 @@ export const DEFAULT_SETTINGS = {
   enableVmess: true,
   vmessSecurity: 'auto',
   enableTrojan: true,
+  enableShadowsocks: false,
+  ssMethod: 'aes-128-gcm',
+  ssPath: '/ss',
+  enableWstunnel: false,
+  wstPath: '/wst',
+  socksWsPath: '/socks-ws',
+  enableGrpc: false,
+  grpcServiceName: 'NightlinesTun',
+  dnsttDomain: '',
   killSwitch: false,
   wsPath: '/',
   earlyData: 2048,
@@ -117,6 +127,8 @@ export const DEFAULT_SETTINGS = {
   outboundDeployMode: 'standalone',
   chainViaVpc: false,
   chainVpcHost: '',
+  externalVpsNodes: [],
+  quotaThrottleMode: 'auto',
 
   enableTgProxy: true,
   tgProxySecret: '',
@@ -429,7 +441,7 @@ export function sanitizeSettings(patch = {}, current = DEFAULT_SETTINGS) {
   const next = { ...base, showSubInfoNodes: true };
 
   for (const boolKey of [
-    'enableVless', 'enableVmess', 'enableTrojan', 'enableXhttp', 'killSwitch', 'enableHttpPorts', 'enableECH',
+    'enableVless', 'enableVmess', 'enableTrojan', 'enableShadowsocks', 'enableWstunnel', 'enableGrpc', 'enableXhttp', 'killSwitch', 'enableHttpPorts', 'enableECH',
     'gamingPreset', 'gamingUdpOverTcp', 'gamingBypassMlbb', 'udpBypassDirect',
     'enableNAT64', 'enableTgProxy', 'enableFragment', 'enableNoise', 'bypassIran', 'bypassLAN',
     'bypassChina', 'bypassRussia', 'blockQuic', 'blockAds', 'blockAdult',
@@ -488,6 +500,31 @@ export function sanitizeSettings(patch = {}, current = DEFAULT_SETTINGS) {
     next.wsPath = p.slice(0, 64);
   }
 
+  if (typeof safePatch.ssMethod === 'string' && ['aes-128-gcm', 'none'].includes(safePatch.ssMethod)) {
+    next.ssMethod = safePatch.ssMethod;
+  }
+  if (typeof safePatch.ssPath === 'string') {
+    let p = safePatch.ssPath.trim().split('?')[0] || '/ss';
+    if (!p.startsWith('/')) p = '/' + p;
+    next.ssPath = p.replace(/\/+$/, '').slice(0, 48) || '/ss';
+  }
+  if (typeof safePatch.wstPath === 'string') {
+    let p = safePatch.wstPath.trim().split('?')[0] || '/wst';
+    if (!p.startsWith('/')) p = '/' + p;
+    next.wstPath = p.replace(/\/+$/, '').slice(0, 48) || '/wst';
+  }
+  if (typeof safePatch.socksWsPath === 'string') {
+    let p = safePatch.socksWsPath.trim().split('?')[0] || '/socks-ws';
+    if (!p.startsWith('/')) p = '/' + p;
+    next.socksWsPath = p.replace(/\/+$/, '').slice(0, 48) || '/socks-ws';
+  }
+  if (typeof safePatch.grpcServiceName === 'string') {
+    const svc = safePatch.grpcServiceName.trim().replace(/^\/+|\/+$/g, '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 48);
+    next.grpcServiceName = svc || 'NightlinesTun';
+  }
+  if (typeof safePatch.dnsttDomain === 'string') {
+    next.dnsttDomain = safePatch.dnsttDomain.trim().toLowerCase().replace(/^\.+|\.+$/g, '').replace(/[^a-z0-9.-]/g, '').slice(0, 120);
+  }
   if (typeof safePatch.xhttpPath === 'string') {
     next.xhttpPath = normalizeXhttpPath(safePatch.xhttpPath);
   }
@@ -600,6 +637,19 @@ export function sanitizeSettings(patch = {}, current = DEFAULT_SETTINGS) {
   if (next.outboundDeployMode === 'standalone') {
     next.chainProxy = '';
     next.chainViaVpc = false;
+  }
+
+  if (safePatch.externalVpsNodes !== undefined) {
+    const parsedExternal = parseExternalVpsNodes(safePatch.externalVpsNodes);
+    next.externalVpsNodes = parsedExternal.nodes.map((n) => n.uri);
+  } else if (!Array.isArray(next.externalVpsNodes)) {
+    next.externalVpsNodes = [];
+  }
+
+  if (typeof safePatch.quotaThrottleMode === 'string' && ['auto', 'off', 'force'].includes(safePatch.quotaThrottleMode)) {
+    next.quotaThrottleMode = safePatch.quotaThrottleMode;
+  } else if (!['auto', 'off', 'force'].includes(next.quotaThrottleMode)) {
+    next.quotaThrottleMode = 'auto';
   }
   // Outbound Chain is ALWAYS Primary (Fail-Closed Anti-Leak), never in the fallback queue
   next.chainMode = 'primary';

@@ -1,10 +1,13 @@
 /**
- * NIGHTLINES v1.3.0 — Cloudflare Worker & Pages Entrypoint (Free-Tier 10ms CPU optimized).
+ * NIGHTLINES v1.4.0 — Cloudflare Worker & Pages Entrypoint (Free-Tier 10ms CPU optimized).
  */
 
 export { NightlinesCoordinator } from './coordinator.js';
 
 import { assertChainRuntimeSupported, isSocksChainProxy, parseChainProxy } from './chain.js';
+import { parseExternalVpsNodes } from './hybrid-nodes.js';
+import { generateAmneziaWgProfile } from './amneziawg.js';
+import { getQuotaGuardSnapshot, runScheduledMaintenance } from './quota-guard.js';
 import { INSTALLED_CHANGES } from './changes.js';
 import { hasCoordinator, centralLogin } from './coordinator.js';
 import {
@@ -36,6 +39,15 @@ import {
   handlePrivateDoH,
   handleTunnelWS,
   handleTunnelXhttp,
+  handleTunnelShadowsocks,
+  handleRawWsTunnel,
+  handleSocks5OverWS,
+  handleTunnelGrpc,
+  parseShadowsocksRoute,
+  parseWstRoute,
+  parseSocksWsRoute,
+  parseGrpcRoute,
+  DOH_DNSTT_BURST_PER_MIN,
   hasVpcBinding,
   normalizeChainMode,
   parseVpcHostOverride,
@@ -301,6 +313,15 @@ export default {
         if (rawPath === '/api/v1/ws' && wsProto.includes('tproxy-lane-v1.')) {
           return await handleTgWebSocket(request, url, runtime.settings);
         }
+        if (runtime.settings?.enableShadowsocks && parseShadowsocksRoute(rawPath, runtime.settings?.ssPath || '/ss').matched) {
+          return await handleTunnelShadowsocks(request, env, ctx, runtime);
+        }
+        if (runtime.settings?.enableWstunnel && parseWstRoute(rawPath, runtime.settings?.wstPath || '/wst').matched) {
+          return await handleRawWsTunnel(request, env, ctx, runtime);
+        }
+        if (runtime.settings?.enableWstunnel && parseSocksWsRoute(rawPath, runtime.settings?.socksWsPath || '/socks-ws').matched) {
+          return await handleSocks5OverWS(request, env, ctx, runtime);
+        }
         return await handleTunnelWS(request, env, ctx, runtime);
       }
 
@@ -312,6 +333,16 @@ export default {
           (xhttpMatch.mode === 'packet-up' && ['GET', 'POST', 'DELETE'].includes(request.method.toUpperCase())))
       ) {
         return await handleTunnelXhttp(request, env, ctx, runtime);
+      }
+
+      // 1a-2) HTTP/2 gRPC inbound (VLESS / Trojan over application/grpc)
+      if (
+        runtime.settings?.enableGrpc &&
+        request.method.toUpperCase() === 'POST' &&
+        (request.headers.get('content-type') || '').toLowerCase().startsWith('application/grpc') &&
+        parseGrpcRoute(rawPath, runtime.settings?.grpcServiceName || 'NightlinesTun')
+      ) {
+        return await handleTunnelGrpc(request, env, ctx, runtime);
       }
 
       // 1b) Official Telegram Web Proxy HTTP Bridge & Session Lease endpoints
@@ -349,6 +380,7 @@ export default {
           {
             ok: true,
             version: PANEL_VERSION,
+            protocols: ['vless', 'vmess', 'trojan', 'xhttp', 'shadowsocks-ws', 'wst', 'socks5-ws', 'grpc', 'doh-dnstt'],
           dohCache: getDoHCacheStats(),
             kvBound: runtime.kvBound,
             kvName: runtime.kvName || 'MEMORY',
@@ -403,7 +435,9 @@ export default {
         if (method === 'OPTIONS') {
           return await handlePrivateDoH(request, runtime.settings.upstreamDoH, { dailyLimit });
         }
-        const quota = checkAndRecordDoHQuota(sha256Hex(matched.subToken).slice(0, 24), { dailyLimit });
+        const dnsttDomain = runtime.settings?.dnsttDomain || '';
+        const burstPerMin = dnsttDomain ? DOH_DNSTT_BURST_PER_MIN : undefined;
+        const quota = checkAndRecordDoHQuota(sha256Hex(matched.subToken).slice(0, 24), { dailyLimit, burstPerMin });
         if (!quota.allowed) {
           emitRouteAnalytics(env, {
             route: 'ratelimit',
@@ -430,6 +464,7 @@ export default {
         return await handlePrivateDoH(request, runtime.settings.upstreamDoH, {
           quotaInfo: quota,
           dailyLimit,
+          dnsttDomain,
         });
       }
 
@@ -615,6 +650,23 @@ export default {
         },
         err?.status || 500
       );
+    }
+  },
+
+  async scheduled(_event, env = {}, ctx = {}) {
+    const task = (async () => {
+      const runtime = await loadRuntimeState(env, false);
+      await runScheduledMaintenance({
+        settings: runtime.settings || {},
+        usage: cfUsageMemCache?.data || null,
+        env,
+        ctx,
+      });
+    })();
+    if (ctx && typeof ctx.waitUntil === 'function') {
+      ctx.waitUntil(task);
+    } else {
+      await task;
     }
   },
 };
@@ -989,6 +1041,13 @@ async function handleApi(request, url, env, runtime) {
       return json({ ok: false, error: 'Mode Chain via VPC hanya dapat diaktifkan pada Mode +VPS (outboundDeployMode = "vps").' }, 400);
     }
     if(patch.outboundDeployMode==='standalone'){patch.chainProxy='';patch.chainViaVpc=false;}
+    if (patch.externalVpsNodes !== undefined) {
+      const extCheck = parseExternalVpsNodes(patch.externalVpsNodes);
+      if (extCheck.errors.length > 0) {
+        return json({ ok: false, error: `Node Hybrid VPS tidak valid: ${extCheck.errors[0]}` }, 400);
+      }
+      patch.externalVpsNodes = extCheck.nodes.map((n) => n.uri);
+    }
     if (typeof patch.chainVpcHost === 'string' && patch.chainVpcHost.trim()) {
       if (/[\r\n\0\s]/.test(patch.chainVpcHost.trim()) || !parseVpcHostOverride(patch.chainVpcHost)) {
         return json({ ok: false, error: 'Host internal VPC tidak valid (contoh: nightlines-hub.internal atau nightlines-hub.internal:1080).' }, 400);
@@ -1394,12 +1453,21 @@ async function handleApi(request, url, env, runtime) {
         dohDailyLimitPerToken: Number(state.settings.dohDailyLimitPerToken) || DOH_DEFAULT_DAILY_LIMIT,
         allowLegacyPressPass: Boolean(state.settings.allowLegacyPressPass),
         socksGamingReady: Boolean(state.settings.gamingPreset && isSocksChainProxy(state.settings.chainProxy)),
+        externalVpsNodeCount: Array.isArray(state.settings.externalVpsNodes) ? state.settings.externalVpsNodes.length : 0,
+        quotaGuard: getQuotaGuardSnapshot(),
         observability: buildObservabilitySummary(env),
         telemetry,
       },
       200,
       { 'x-nightlines-route': latestRoute }
     );
+  }
+
+  // ---- POST /api/tools/amneziawg ----
+  if (path === '/api/tools/amneziawg' && method === 'POST') {
+    const body = await readJson(request);
+    if (body.__parseError) return json({ ok: false, error: body.__parseError }, 400);
+    return json(generateAmneziaWgProfile(body), 200, { 'cache-control': 'no-store' });
   }
 
   // ---- POST /api/tools/probe-proxy & /api/test-proxyip ----

@@ -1044,6 +1044,9 @@
 <label class="chk"><input id="s-vless" type="checkbox"/><span><strong>VLESS</strong> over WS</span></label>
 <label class="chk"><input id="s-vmess" type="checkbox"/><span><strong>VMess</strong> AEAD over WS</span></label>
 <label class="chk"><input id="s-trojan" type="checkbox"/><span><strong>Trojan</strong> over WS</span></label>
+<label class="chk"><input id="s-ss" type="checkbox"/><span><strong>Shadowsocks</strong> SIP003 over WS</span></label>
+<label class="chk"><input id="s-wst" type="checkbox"/><span><strong>WSTunnel &amp; SOCKS5-WS</strong> (OpenSSH / gost)</span></label>
+<label class="chk"><input id="s-grpc" type="checkbox"/><span><strong>HTTP/2 gRPC</strong> (VLESS / Trojan)</span></label>
 <label class="chk"><input id="s-http-on" type="checkbox"/><span><span class="fa">Sertakan port HTTP non-TLS (80/8080)</span><span class="en">Include non-TLS HTTP ports (80/8080)</span></span></label>
 </div>
 <p class="fld-label" style="margin-top:12px"><span class="en">CLOUDFLARE TLS PORTS (ALL CHECKED PORTS EMIT NODES)</span></p>
@@ -1128,6 +1131,29 @@
 <div class="field-full">
 <label class="fld-label" for="s-xhttp-dl-host"><span class="fa">XHTTP Asymmetric downloadSettings Host (opsional)</span><span class="en">XHTTP Asymmetric downloadSettings Host (optional)</span></label>
 <input dir="ltr" id="s-xhttp-dl-host" type="text" placeholder="cdn-down.example.com"/>
+</div>
+<div>
+<label class="fld-label" for="s-ss-method"><span class="en">SHADOWSOCKS CIPHER</span></label>
+<select id="s-ss-method">
+<option value="aes-128-gcm">aes-128-gcm (SIP003 AEAD)</option>
+<option value="none">none (TLS-only, lowest CPU)</option>
+</select>
+</div>
+<div>
+<label class="fld-label" for="s-ss-path"><span class="en">SHADOWSOCKS WS PATH</span></label>
+<input dir="ltr" id="s-ss-path" type="text" value="/ss"/>
+</div>
+<div>
+<label class="fld-label" for="s-grpc-svc"><span class="en">gRPC SERVICE NAME</span></label>
+<input dir="ltr" id="s-grpc-svc" type="text" value="NightlinesTun"/>
+</div>
+<div>
+<label class="fld-label" for="s-wst-path"><span class="en">WSTUNNEL PATH</span></label>
+<input dir="ltr" id="s-wst-path" type="text" value="/wst"/>
+</div>
+<div class="field-full">
+<label class="fld-label" for="s-socksws-path"><span class="en">SOCKS5-OVER-WS PATH</span></label>
+<input dir="ltr" id="s-socksws-path" type="text" value="/socks-ws"/>
 </div>
 <div class="field-full">
 <label class="chk">
@@ -1293,6 +1319,14 @@
 <div class="chain-preview" hidden id="chain-preview"></div>
 </div>
 </details>
+<div style="margin-top:14px">
+<label class="fld-label" for="s-external-vps-nodes">
+<span class="fa">Node Hybrid VPS Eksternal (Dual-Route TCP+UDP · Opsional)</span>
+<span class="en">External Hybrid VPS Nodes (Dual-Route TCP+UDP · Optional)</span>
+</label>
+<p class="hint"><span class="fa">Satu URI per baris (maks. 20): <code>vless://...security=reality</code>, <code>hysteria2://</code>, <code>anytls://</code>, atau <code>ss://...?plugin=shadow-tls;version=3...</code>. Digabung ke langganan klien (URI, Clash/Mihomo <code>Auto-TCP</code>/<code>Auto-UDP</code>, Sing-box) tanpa mengubah batas ketat Chain Worker.</span><span class="en">One URI per line (max 20): <code>vless://...security=reality</code>, <code>hysteria2://</code>, <code>anytls://</code>, or <code>ss://...?plugin=shadow-tls;version=3...</code>. Merged into client subscriptions (URI, Clash/Mihomo <code>Auto-TCP</code>/<code>Auto-UDP</code>, Sing-box) without weakening Worker chain rules.</span></p>
+<textarea dir="ltr" id="s-external-vps-nodes" placeholder="vless://uuid@vps.example.com:443?security=reality&amp;pbk=...&amp;sni=www.microsoft.com&amp;flow=xtls-rprx-vision#VPS-REALITY&#10;hysteria2://password@vps.example.com:443?sni=vps.example.com#VPS-HY2" style="min-height:84px"></textarea>
+</div>
 </div>
 <div class="chain-mode-box">
 <div class="chain-mode-head">
@@ -1507,6 +1541,11 @@
               <label class="fld-label" for="s-doh-daily-limit"><span class="en">PRIVATE DoH DAILY LIMIT / TOKEN (50–10000)</span></label>
               <input id="s-doh-daily-limit" dir="ltr" type="number" min="50" max="10000" value="2000">
               <p class="hint" style="margin-top:4px"><span class="en">Limited personal/client usage only (1–2 devices or proxy Remote DNS). Do NOT use Private DoH for whole-home/router DNS on Cloudflare Free Plan.</span></p>
+            </div>
+            <div>
+              <label class="fld-label" for="s-dnstt-domain"><span class="en">DNSTT TUNNEL DOMAIN (OPTIONAL)</span></label>
+              <input id="s-dnstt-domain" dir="ltr" type="text" placeholder="t.example.com">
+              <p class="hint" style="margin-top:4px"><span class="en">Enables zero-cache TXT passthrough, 600/min burst, and multi-resolver failover on /dns-query/&lt;token&gt; for dnstt-client -doh.</span></p>
             </div>
           </div>
 

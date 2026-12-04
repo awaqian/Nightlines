@@ -15,9 +15,10 @@ import { utf8ToBase64 } from './crypto.js';
 import { enrichUserView, MLBB_DOMAINS, MLBB_PORT_RANGES, PANEL_BRAND, PANEL_VERSION } from './storage.js';
 import { parseEndpoint } from './protocols.js';
 import { buildTgProxyLinks } from './tgproxy.js';
+import { parseExternalVpsNodes, toClashProxyLines, toSingboxOutbounds } from './hybrid-nodes.js';
+import { resolveUrlTestIntervalSec } from './quota-guard.js';
 
 export const FREE_NOTICE_ID = '[GRATIS] Layanan ini 100% gratis dan tidak untuk diperjualbelikan';
-export const FREE_NOTICE_FA = FREE_NOTICE_ID;
 export const FREE_NOTICE_FULL =
   '[FREE] Layanan ini 100% gratis dan sumber terbuka — dilarang memperjualbelikannya.\nThis service is 100% free & open-source — strictly not for sale.';
 
@@ -411,6 +412,59 @@ export function buildNodeDescriptors(user, settings, requestHost) {
         });
       }
 
+      if (settings.enableShadowsocks && t.tls) {
+        const ssMethod = settings.ssMethod === 'none' ? 'none' : 'aes-128-gcm';
+        const ssBase = String(settings.ssPath || '/ss').replace(/\/+$/, '') || '/ss';
+        const ssFullPath = `${ssBase}/${user.subToken || user.uuid}`;
+        const ssPassword = user.uuid || user.subToken;
+        const name = `SS-WS · ${t.tagLabel}${portSuffix}`;
+        nodes.push({
+          index: idx++,
+          name,
+          countryCode: geo.countryCode || null,
+          countryConfidence: geo.confidence,
+          countryScope: geo.scope,
+          protocol: 'shadowsocks',
+          transport: 'ws',
+          address: t.address,
+          port,
+          tls: true,
+          sni: t.sni,
+          hostHeader: t.hostHeader,
+          wsPath: ssFullPath,
+          cleanWsPath: ssFullPath,
+          method: ssMethod,
+          password: ssPassword,
+          fingerprint: settings.fingerprint || 'chrome',
+          alpn: alpnList,
+          uri: makeShadowsocksWsUri(ssMethod, ssPassword, t, port, ssFullPath, name),
+        });
+      }
+
+      if (settings.enableGrpc && settings.enableVless !== false && t.tls) {
+        const grpcSvc = String(settings.grpcServiceName || 'NightlinesTun').replace(/^\/+|\/+$/g, '') || 'NightlinesTun';
+        const name = `VLESS-gRPC · ${t.tagLabel}${portSuffix}`;
+        nodes.push({
+          index: idx++,
+          name,
+          countryCode: geo.countryCode || null,
+          countryConfidence: geo.confidence,
+          countryScope: geo.scope,
+          protocol: 'vless',
+          transport: 'grpc',
+          address: t.address,
+          port,
+          tls: true,
+          sni: t.sni,
+          hostHeader: t.hostHeader,
+          grpcServiceName: grpcSvc,
+          fingerprint: settings.fingerprint || 'chrome',
+          alpn: ['h2'],
+          uuid: user.uuid,
+          uri: makeVlessGrpcUri(user.uuid, t, port, grpcSvc, settings, name),
+        });
+      }
+
       if (nodes.length >= 200) break;
     }
     if (nodes.length >= 200) break;
@@ -484,6 +538,27 @@ function makeTrojanUri(password, target, port, wsPath, settings, name) {
   return `trojan://${encodeURIComponent(password)}@${formatHostForUri(target.address)}:${port}?${params.toString()}#${encodeURIComponent(name)}`;
 }
 
+export function makeShadowsocksWsUri(method, password, target, port, ssPath, name) {
+  const userInfo = utf8ToBase64(`${method}:${password}`).replace(/=+$/, '');
+  const pluginOpts = `v2ray-plugin;mode=websocket;tls;host=${target.hostHeader};path=${ssPath}`;
+  return `ss://${userInfo}@${formatHostForUri(target.address)}:${port}/?plugin=${encodeURIComponent(pluginOpts)}#${encodeURIComponent(name)}`;
+}
+
+export function makeVlessGrpcUri(uuid, target, port, serviceName, settings, name) {
+  const params = new URLSearchParams({
+    encryption: 'none',
+    security: 'tls',
+    sni: target.sni,
+    fp: settings.fingerprint || 'chrome',
+    type: 'grpc',
+    serviceName,
+    mode: 'gun',
+  });
+  const ech = resolveEchConfig(settings, target.sni);
+  if (ech.enabled) params.set('ech', ech.echConfigList);
+  return `vless://${uuid}@${formatHostForUri(target.address)}:${port}?${params.toString()}#${encodeURIComponent(name)}`;
+}
+
 export function makeVmessUri(uuid, target, port, wsPath, settings, name) {
   const obj = {
     v: '2',
@@ -529,6 +604,8 @@ export function buildUriLines(userView, settings, requestHost) {
 
   const nodes = buildNodeDescriptors(userView, settings, requestHost);
   for (const n of nodes) lines.push(n.uri);
+  const { nodes: externalNodes } = parseExternalVpsNodes(settings?.externalVpsNodes);
+  for (const ext of externalNodes) lines.push(ext.uri);
   return lines;
 }
 
@@ -559,11 +636,12 @@ export function buildXrayConfigs(userView, settings, requestHost) {
   return nodes.map((node) => {
     const useFrag = Boolean(settings.enableFragment);
     const isXhttp = node.transport === 'xhttp';
+    const isGrpc = node.transport === 'grpc';
     const ech = resolveEchConfig(settings, node.sni);
     const remarks = useFrag ? `${node.name} [Fragment]` : (ech.enabled ? `${node.name} [ECH]` : node.name);
 
     const streamSettings = {
-      network: isXhttp ? 'xhttp' : 'ws',
+      network: isGrpc ? 'grpc' : isXhttp ? 'xhttp' : 'ws',
       security: 'tls',
       tlsSettings: {
         serverName: node.sni,
@@ -572,7 +650,14 @@ export function buildXrayConfigs(userView, settings, requestHost) {
         allowInsecure: false,
         ...(ech.enabled ? { echConfigList: ech.echConfigList } : {}),
       },
-      ...(isXhttp
+      ...(isGrpc
+        ? {
+            grpcSettings: {
+              serviceName: node.grpcServiceName || 'NightlinesTun',
+              multiMode: false,
+            },
+          }
+        : isXhttp
         ? {
             xhttpSettings: {
               host: node.hostHeader,
@@ -624,6 +709,8 @@ export function buildXrayConfigs(userView, settings, requestHost) {
                 address: node.address,
                 port: node.port,
                 password: node.password,
+                // Xray requires the cipher method on every Shadowsocks server entry.
+                method: node.method || settings.ssMethod || 'aes-128-gcm',
               },
             ],
           },
@@ -767,7 +854,7 @@ export function buildXrayConfigs(userView, settings, requestHost) {
 
 /* ------------------------------------------- Sing-box / Hiddify JSON Config */
 
-export function buildSingboxConfig(userView, settings, requestHost) {
+export function buildSingboxConfig(userView, settings, requestHost, options = {}) {
   // Sing-box does not natively implement Xray's XHTTP+XMUX wire protocol; filter to WS nodes only.
   const nodes = buildNodeDescriptors(userView, settings, requestHost).filter((n) => n.transport !== 'xhttp');
   const remoteDoH = resolveRemoteDoHUrl(userView, settings, requestHost);
@@ -775,21 +862,37 @@ export function buildSingboxConfig(userView, settings, requestHost) {
   const nodeTags = [];
   const nodeOutbounds = nodes.map((n) => {
     nodeTags.push(n.name);
+    if (n.protocol === 'shadowsocks') {
+      return {
+        type: 'shadowsocks',
+        tag: n.name,
+        server: n.address,
+        server_port: n.port,
+        method: n.method || 'aes-128-gcm',
+        password: n.password,
+        plugin: 'v2ray-plugin',
+        plugin_opts: `mode=websocket;tls;host=${n.hostHeader};path=${n.cleanWsPath}`,
+        ...(settings.gamingPreset ? { connect_timeout: '4s', tcp_fast_open: true } : {}),
+      };
+    }
     const out = {
       type: n.protocol,
       tag: n.name,
       server: n.address,
       server_port: n.port,
-      transport: {
-        type: 'ws',
-        path: n.cleanWsPath,
-        headers: { Host: n.hostHeader },
-        ...(n.earlyData > 0
-          ? { max_early_data: n.earlyData, early_data_header_name: 'Sec-WebSocket-Protocol' }
-          : {}),
-      },
+      transport: n.transport === 'grpc'
+        ? { type: 'grpc', service_name: n.grpcServiceName || 'NightlinesTun' }
+        : {
+            type: 'ws',
+            path: n.cleanWsPath,
+            headers: { Host: n.hostHeader },
+            ...(n.earlyData > 0
+              ? { max_early_data: n.earlyData, early_data_header_name: 'Sec-WebSocket-Protocol' }
+              : {}),
+          },
     };
     if (n.protocol === 'vless') {
+      // Every VLESS transport authenticates with the UUID (WS, XHTTP and gRPC alike).
       out.uuid = n.uuid;
       if (settings.gamingPreset && settings.gamingUdpOverTcp) out.packet_encoding = 'xudp';
     } else if (n.protocol === 'vmess') {
@@ -890,32 +993,86 @@ export function buildSingboxConfig(userView, settings, requestHost) {
       {
         type: 'mixed',
         tag: 'mixed-in',
-        listen: '127.0.0.1',
+        listen: options?.tun ? '0.0.0.0' : '127.0.0.1',
         listen_port: 10808,
         sniff: true,
       },
+      ...(options?.tun
+        ? [
+            {
+              type: 'tun',
+              tag: 'tun-in',
+              interface_name: 'tun0',
+              inet4_address: '172.19.0.1/30',
+              mtu: settings.gamingPreset ? 1280 : 1500,
+              auto_route: true,
+              strict_route: true,
+              stack: 'system',
+              sniff: true,
+            },
+          ]
+        : []),
     ],
-    outbounds: [
-      {
-        type: 'selector',
-        tag: 'NIGHTLINES',
-        outbounds: ['Auto Best', ...nodeTags, 'direct'],
-        default: 'Auto Best',
-      },
-      {
-        type: 'urltest',
-        tag: 'Auto Best',
-        outbounds: nodeTags,
-        url: 'https://www.gstatic.com/generate_204',
-        interval: settings.gamingPreset ? '5m' : '6m',
-        tolerance: settings.gamingPreset ? 50 : 80,
-        idle_timeout: '30m',
-      },
-      ...nodeOutbounds,
-      { type: 'direct', tag: 'direct' },
-      { type: 'block', tag: 'block' },
-      { type: 'dns', tag: 'dns-out' },
-    ],
+    outbounds: (() => {
+      const { nodes: externalNodes } = parseExternalVpsNodes(settings?.externalVpsNodes);
+      const extOutbounds = externalNodes.flatMap((ext) => toSingboxOutbounds(ext));
+      const extTcpTags = externalNodes.filter((ext) => ext.plane === 'tcp').map((ext) => ext.tag);
+      const extUdpTags = externalNodes.filter((ext) => ext.plane === 'udp').map((ext) => ext.tag);
+      const allTags = [...nodeTags, ...externalNodes.map((ext) => ext.tag)];
+      const tcpTags = [...nodeTags, ...extTcpTags];
+      const intervalSec = resolveUrlTestIntervalSec(settings);
+      const interval = `${Math.max(1, Math.round(intervalSec / 60))}m`;
+      const tolerance = settings.gamingPreset ? 50 : 80;
+      const dualGroups = [];
+      const selectorChoices = ['Auto Best'];
+      if (externalNodes.length > 0 && tcpTags.length > 0) {
+        selectorChoices.push('Auto-TCP');
+        dualGroups.push({
+          type: 'urltest',
+          tag: 'Auto-TCP',
+          outbounds: tcpTags,
+          url: 'https://www.gstatic.com/generate_204',
+          interval,
+          tolerance,
+          idle_timeout: '30m',
+        });
+      }
+      if (extUdpTags.length > 0) {
+        selectorChoices.push('Auto-UDP');
+        dualGroups.push({
+          type: 'urltest',
+          tag: 'Auto-UDP',
+          outbounds: extUdpTags,
+          url: 'https://www.gstatic.com/generate_204',
+          interval,
+          tolerance,
+          idle_timeout: '30m',
+        });
+      }
+      return [
+        {
+          type: 'selector',
+          tag: 'NIGHTLINES',
+          outbounds: [...selectorChoices, ...allTags, 'direct'],
+          default: 'Auto Best',
+        },
+        {
+          type: 'urltest',
+          tag: 'Auto Best',
+          outbounds: allTags,
+          url: 'https://www.gstatic.com/generate_204',
+          interval,
+          tolerance,
+          idle_timeout: '30m',
+        },
+        ...dualGroups,
+        ...nodeOutbounds,
+        ...extOutbounds,
+        { type: 'direct', tag: 'direct' },
+        { type: 'block', tag: 'block' },
+        { type: 'dns', tag: 'dns-out' },
+      ];
+    })(),
     route: {
       auto_detect_interface: true,
       rules: routeRules,
@@ -928,7 +1085,7 @@ export function buildSingboxConfig(userView, settings, requestHost) {
 
 export const yamlStr = (v) => JSON.stringify(String(v ?? ''));
 
-export function buildClashYaml(userView, settings, requestHost) {
+export function buildClashYaml(userView, settings, requestHost, options = {}) {
   // Clash Meta / Mihomo uses WS transport; Xray XHTTP+XMUX is exported via Xray JSON & VLESS URI.
   const nodes = buildNodeDescriptors(userView, settings, requestHost).filter((n) => n.transport !== 'xhttp');
   const proxyLines = [];
@@ -945,7 +1102,7 @@ export function buildClashYaml(userView, settings, requestHost) {
         ]
       : [];
     names.push(`      - ${qName}`);
-    if (n.protocol === 'vless') {
+    if (n.protocol === 'vless' && n.transport !== 'grpc') {
       proxyLines.push(
         `  - name: ${qName}`,
         `    type: vless`,
@@ -977,6 +1134,39 @@ export function buildClashYaml(userView, settings, requestHost) {
               `      early-data-header-name: Sec-WebSocket-Protocol`,
             ]
           : [])
+      );
+    } else if (n.protocol === 'shadowsocks') {
+      proxyLines.push(
+        `  - name: ${qName}`,
+        `    type: ss`,
+        `    server: ${yamlStr(n.address)}`,
+        `    port: ${Number(n.port) || 443}`,
+        `    cipher: ${yamlStr(n.method || 'aes-128-gcm')}`,
+        `    password: ${yamlStr(n.password)}`,
+        `    udp: false`,
+        `    plugin: v2ray-plugin`,
+        `    plugin-opts:`,
+        `      mode: websocket`,
+        `      tls: true`,
+        `      host: ${yamlStr(n.hostHeader)}`,
+        `      path: ${yamlStr(n.cleanWsPath)}`
+      );
+    } else if (n.protocol === 'vless' && n.transport === 'grpc') {
+      proxyLines.push(
+        `  - name: ${qName}`,
+        `    type: vless`,
+        `    server: ${yamlStr(n.address)}`,
+        `    port: ${Number(n.port) || 443}`,
+        `    uuid: ${yamlStr(n.uuid)}`,
+        `    udp: true`,
+        `    tls: true`,
+        `    servername: ${yamlStr(n.sni)}`,
+        `    client-fingerprint: ${yamlStr(n.fingerprint)}`,
+        `    alpn: ["h2"]`,
+        ...echLines,
+        `    network: grpc`,
+        `    grpc-opts:`,
+        `      grpc-service-name: ${yamlStr(n.grpcServiceName || 'NightlinesTun')}`
       );
     } else if (n.protocol === 'vmess') {
       proxyLines.push(
@@ -1036,6 +1226,52 @@ export function buildClashYaml(userView, settings, requestHost) {
     }
   }
 
+  const { nodes: externalNodes } = parseExternalVpsNodes(settings?.externalVpsNodes);
+  const extTcpNames = [];
+  const extUdpNames = [];
+  const workerNames = [...names];
+  for (const ext of externalNodes) {
+    const qName = yamlStr(ext.tag);
+    proxyLines.push(...toClashProxyLines(ext, yamlStr));
+    names.push(`      - ${qName}`);
+    if (ext.plane === 'udp') extUdpNames.push(`      - ${qName}`);
+    else extTcpNames.push(`      - ${qName}`);
+  }
+  const hasExternalNodes = externalNodes.length > 0;
+  const tcpGroupNames = [...workerNames, ...extTcpNames];
+  const clashInterval = resolveUrlTestIntervalSec(settings);
+  const clashTolerance = settings.gamingPreset ? 50 : 80;
+  const dualGroupChoices = [
+    ...(hasExternalNodes && tcpGroupNames.length ? ['      - "Auto-TCP"'] : []),
+    ...(extUdpNames.length ? ['      - "Auto-UDP"'] : []),
+  ];
+  const dualGroupBlocks = [
+    ...(hasExternalNodes && tcpGroupNames.length
+      ? [
+          '  - name: "Auto-TCP"',
+          '    type: url-test',
+          '    url: https://www.gstatic.com/generate_204',
+          `    interval: ${clashInterval}`,
+          `    tolerance: ${clashTolerance}`,
+          '    lazy: true',
+          '    proxies:',
+          ...tcpGroupNames,
+        ]
+      : []),
+    ...(extUdpNames.length
+      ? [
+          '  - name: "Auto-UDP"',
+          '    type: url-test',
+          '    url: https://www.gstatic.com/generate_204',
+          `    interval: ${clashInterval}`,
+          `    tolerance: ${clashTolerance}`,
+          '    lazy: true',
+          '    proxies:',
+          ...extUdpNames,
+        ]
+      : []),
+  ];
+
   const rules = [];
   if (settings.bypassLAN) rules.push('  - GEOIP,PRIVATE,DIRECT,no-resolve');
   if (settings.gamingPreset && settings.gamingBypassMlbb !== false) {
@@ -1070,9 +1306,15 @@ export function buildClashYaml(userView, settings, requestHost) {
   }
   rules.push('  - MATCH,NIGHTLINES');
 
+  const routerTun = Boolean(options?.tun);
+  const fakeIpFilters = [
+    ...(routerTun ? ['*.lan', '*.local', '+.ntp.org', '+.msftconnecttest.com'] : []),
+    ...(settings.gamingPreset && settings.gamingBypassMlbb !== false ? MLBB_DOMAINS.map((d) => `+.${d}`) : []),
+  ];
   return [
     'mixed-port: 7890',
-    'allow-lan: false',
+    `allow-lan: ${routerTun ? 'true' : 'false'}`,
+    ...(routerTun ? ['bind-address: "*"'] : []),
     'mode: rule',
     'log-level: warning',
     'ipv6: true',
@@ -1084,10 +1326,10 @@ export function buildClashYaml(userView, settings, requestHost) {
     '  ipv6: true',
     '  enhanced-mode: fake-ip',
     '  fake-ip-range: 198.18.0.1/16',
-    ...(settings.gamingPreset && settings.gamingBypassMlbb !== false
+    ...(fakeIpFilters.length
       ? [
           '  fake-ip-filter:',
-          ...MLBB_DOMAINS.map((d) => `    - ${yamlStr(`+.${d}`)}`),
+          ...fakeIpFilters.map((d) => `    - ${yamlStr(d)}`),
         ]
       : []),
     '  default-nameserver:',
@@ -1096,6 +1338,18 @@ export function buildClashYaml(userView, settings, requestHost) {
     '  nameserver:',
     '    - https://1.1.1.1/dns-query',
     '    - https://dns.google/dns-query',
+    ...(routerTun
+      ? [
+          'tun:',
+          '  enable: true',
+          '  stack: system',
+          '  auto-route: true',
+          '  auto-detect-interface: true',
+          '  dns-hijack:',
+          '    - "any:53"',
+          '    - "tcp://any:53"',
+        ]
+      : []),
     'proxies:',
     ...proxyLines,
     'proxy-groups:',
@@ -1103,16 +1357,18 @@ export function buildClashYaml(userView, settings, requestHost) {
     '    type: select',
     '    proxies:',
     '      - "Auto Best"',
+    ...dualGroupChoices,
     ...names,
     '      - DIRECT',
     '  - name: "Auto Best"',
     '    type: url-test',
     '    url: https://www.gstatic.com/generate_204',
-    `    interval: ${settings.gamingPreset ? 300 : 360}`,
-    `    tolerance: ${settings.gamingPreset ? 50 : 80}`,
+    `    interval: ${clashInterval}`,
+    `    tolerance: ${clashTolerance}`,
     '    lazy: true',
     '    proxies:',
     ...names,
+    ...dualGroupBlocks,
     'rules:',
     ...rules,
     '',
@@ -1326,15 +1582,25 @@ export function serveSubscription(request, user, settings = {}, assets = {}, opt
       });
     }
 
+    const tunParam = (url.searchParams.get('tun') || '').toLowerCase();
+    const routerTun =
+      tunParam === '1' ||
+      tunParam === 'true' ||
+      (url.searchParams.get('profile') || '').toLowerCase() === 'router';
+
     if (fmt === 'singbox') {
-      const body = JSON.stringify(buildSingboxConfig(userView, safeSettings, requestHost), null, 2);
+      const body = JSON.stringify(
+        buildSingboxConfig(userView, safeSettings, requestHost, { tun: routerTun }),
+        null,
+        2
+      );
       return new Response(body, {
         headers: { ...headers, 'content-type': 'application/json; charset=utf-8' },
       });
     }
 
     if (fmt === 'clash') {
-      const body = buildClashYaml(userView, safeSettings, requestHost);
+      const body = buildClashYaml(userView, safeSettings, requestHost, { tun: routerTun });
       return new Response(body, {
         headers: { ...headers, 'content-type': 'text/yaml; charset=utf-8' },
       });

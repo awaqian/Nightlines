@@ -1,0 +1,24 @@
+services:
+  socks5:
+    image: gogost/gost:latest
+    container_name: nl-dnstt-socks5
+    restart: unless-stopped
+    network_mode: host
+    command: ["-L", "socks5://127.0.0.1:1080"]
+
+  dnstt:
+    image: ghcr.io/bugfloyd/dnstt-server:latest
+    container_name: nl-dnstt-server
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - socks5
+    volumes:
+      - ./keys:/etc/dnstt:ro
+    command:
+      - "-udp"
+      - ":53"
+      - "-privkey-file"
+      - "/etc/dnstt/server.key"
+      - "${DNSTT_DOMAIN:-t.example.com}"
+      - "127.0.0.1:1080"

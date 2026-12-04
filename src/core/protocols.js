@@ -1,4 +1,52 @@
 import { connectChain, isStructuredChainConfig, parseChainProxy } from './chain.js';
+import {
+  DOH_MAX_QUERY_BYTES,
+  DOH_MIN_QUERY_BYTES,
+  DOH_DEFAULT_DAILY_LIMIT,
+  DOH_BURST_PER_MIN,
+  DOH_DNSTT_BURST_PER_MIN,
+  resetDoHQuotaStats,
+  clearDoHCache,
+  checkAndRecordDoHQuota,
+  getDoHCacheStats as getDohModuleStats,
+  parseDnsQuestion,
+  extractMinDnsTtl,
+  isDnsttQuery,
+  handlePrivateDoH,
+} from './doh.js';
+import {
+  handleTunnelShadowsocks as runShadowsocksWS,
+  parseShadowsocksRoute,
+} from './shadowsocks.js';
+import {
+  handleRawWsTunnel as runRawWsTunnel,
+  handleSocks5OverWS as runSocks5OverWS,
+  parseWstRoute,
+  parseSocksWsRoute,
+} from './wstunnel.js';
+import {
+  handleTunnelGrpc as runTunnelGrpc,
+  parseGrpcRoute,
+} from './grpc.js';
+
+export {
+  DOH_MAX_QUERY_BYTES,
+  DOH_MIN_QUERY_BYTES,
+  DOH_DEFAULT_DAILY_LIMIT,
+  DOH_BURST_PER_MIN,
+  DOH_DNSTT_BURST_PER_MIN,
+  resetDoHQuotaStats,
+  clearDoHCache,
+  checkAndRecordDoHQuota,
+  parseDnsQuestion,
+  extractMinDnsTtl,
+  isDnsttQuery,
+  handlePrivateDoH,
+  parseShadowsocksRoute,
+  parseWstRoute,
+  parseSocksWsRoute,
+  parseGrpcRoute,
+};
 import { getMemoizedVmessUserTable, parseVmessAeadHeader } from './vmess.js';
 /**
  * NIGHTLINES — Hardened Multi-Protocol Relay Engine (VLESS + VMess AEAD + Trojan + DoH + ProxyIP/NAT64/Chain).
@@ -42,99 +90,19 @@ const DOH_JSON_MAX = 256;
 const DOH_DEFAULT_TTL_MS = 120_000;
 const dohStats = { hits: 0, misses: 0 };
 
-export const DOH_MAX_QUERY_BYTES = 4096;
-export const DOH_MIN_QUERY_BYTES = 12;
-export const DOH_DEFAULT_DAILY_LIMIT = 2000;
-export const DOH_BURST_PER_MIN = 120;
-const DOH_TOKEN_QUOTA_MAX = 512;
-const DOH_TOKEN_QUOTA = new Map();
-const dohQuotaStats = { allowed: 0, blockedDaily: 0, blockedBurst: 0, blockedOversize: 0 };
-
-export function resetDoHQuotaStats() {
-  DOH_TOKEN_QUOTA.clear();
-  dohQuotaStats.allowed = 0;
-  dohQuotaStats.blockedDaily = 0;
-  dohQuotaStats.blockedBurst = 0;
-  dohQuotaStats.blockedOversize = 0;
-}
-
-export function checkAndRecordDoHQuota(
-  tokenKey,
-  { dailyLimit = DOH_DEFAULT_DAILY_LIMIT, burstPerMin = DOH_BURST_PER_MIN, now = Date.now() } = {}
-) {
-  const safeDaily = Math.max(50, Math.min(10000, Math.round(Number(dailyLimit) || DOH_DEFAULT_DAILY_LIMIT)));
-  const safeBurst = Math.max(10, Math.min(600, Math.round(Number(burstPerMin) || DOH_BURST_PER_MIN)));
-  const key = String(tokenKey || 'anon').slice(0, 64);
-  const day = new Date(now).toISOString().slice(0, 10);
-  const minWindow = Math.floor(now / 60_000);
-
-  if (DOH_TOKEN_QUOTA.size >= DOH_TOKEN_QUOTA_MAX && !DOH_TOKEN_QUOTA.has(key)) {
-    for (const [k, v] of DOH_TOKEN_QUOTA.entries()) {
-      if (v.day !== day) DOH_TOKEN_QUOTA.delete(k);
-      if (DOH_TOKEN_QUOTA.size < DOH_TOKEN_QUOTA_MAX / 2) break;
-    }
-    if (DOH_TOKEN_QUOTA.size >= DOH_TOKEN_QUOTA_MAX) {
-      const oldest = DOH_TOKEN_QUOTA.keys().next().value;
-      if (oldest !== undefined) DOH_TOKEN_QUOTA.delete(oldest);
-    }
-  }
-
-  const prev = DOH_TOKEN_QUOTA.get(key);
-  const rec = prev && prev.day === day
-    ? { day, dailyCount: prev.dailyCount, minWindow: prev.minWindow, minCount: prev.minCount }
-    : { day, dailyCount: 0, minWindow, minCount: 0 };
-  if (rec.minWindow !== minWindow) {
-    rec.minWindow = minWindow;
-    rec.minCount = 0;
-  }
-
-  if (rec.dailyCount >= safeDaily) {
-    dohQuotaStats.blockedDaily++;
-    const nextMidnight = Date.UTC(
-      Number(day.slice(0, 4)),
-      Number(day.slice(5, 7)) - 1,
-      Number(day.slice(8, 10)) + 1
-    );
-    const retrySec = Math.max(60, Math.ceil((nextMidnight - now) / 1000));
-    DOH_TOKEN_QUOTA.set(key, rec);
-    return { allowed: false, reason: 'daily_quota', used: rec.dailyCount, limit: safeDaily, remaining: 0, retrySec };
-  }
-
-  if (rec.minCount >= safeBurst) {
-    dohQuotaStats.blockedBurst++;
-    const retrySec = Math.max(1, Math.min(60, Math.ceil(((minWindow + 1) * 60_000 - now) / 1000)));
-    DOH_TOKEN_QUOTA.set(key, rec);
-    return { allowed: false, reason: 'burst_limit', used: rec.dailyCount, limit: safeDaily, remaining: Math.max(0, safeDaily - rec.dailyCount), retrySec };
-  }
-
-  rec.dailyCount += 1;
-  rec.minCount += 1;
-  dohQuotaStats.allowed++;
-  DOH_TOKEN_QUOTA.set(key, rec);
-  return {
-    allowed: true,
-    used: rec.dailyCount,
-    limit: safeDaily,
-    remaining: Math.max(0, safeDaily - rec.dailyCount),
-  };
-}
-
 // Bounded ProxyIP RTT score cache so fastest healthy SG/SEA relay is dialed first
 const PROXY_RTT_CACHE = new Map();
 const PROXY_RTT_MAX = 64;
 const PROXY_RTT_TTL_MS = 300_000;
 
 export function getDoHCacheStats() {
+  const s = getDohModuleStats({ proxyRttEntries: PROXY_RTT_CACHE.size });
   return {
-    hits: dohStats.hits,
-    misses: dohStats.misses,
-    wireEntries: DOH_WIRE_CACHE.size,
+    ...s,
+    hits: s.hits + dohStats.hits,
+    misses: s.misses + dohStats.misses,
+    wireEntries: s.wireEntries + DOH_WIRE_CACHE.size,
     jsonEntries: DOH_JSON_CACHE.size,
-    proxyRttEntries: PROXY_RTT_CACHE.size,
-    quota: {
-      ...dohQuotaStats,
-      trackedTokens: DOH_TOKEN_QUOTA.size,
-    },
   };
 }
 
@@ -402,19 +370,7 @@ function recordRouteTelemetry({ route, mode, target, ok, attempts, error = '' })
   if (routeTelemetry.recent.length > ROUTE_LOG_MAX) {
     routeTelemetry.recent.length = ROUTE_LOG_MAX;
   }
-  try {
-    console.log(JSON.stringify({
-      event: 'nightlines_route',
-      'x-nightlines-route': key,
-      mode: entry.mode,
-      target: entry.target,
-      ok: entry.ok,
-      fallbackUsed: entry.fallbackUsed,
-      tried: compactAttempts.map((a) => a.route),
-    }));
-  } catch {
-    /* ignore console errors in restricted runtimes */
-  }
+  // Intentionally omit console.log of per-connection target domains to prevent privacy leaks and save Free Plan CPU.
   return entry;
 }
 
@@ -2139,420 +2095,6 @@ function createDnsRelay(ws, responseHeader, protocol, upstreamDoH, onDownBytes, 
   return { write };
 }
 
-/* --------------------------------------------------- Private DoH HTTP route */
-
-function escapeHtmlBasic(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-  ));
-}
-
-function renderDoHGuideHtml({ dohUrl, upstream, ok, rttMs, sampleIp, dailyLimit = DOH_DEFAULT_DAILY_LIMIT }) {
-  const safeUrl = escapeHtmlBasic(dohUrl);
-  const safeUp = escapeHtmlBasic(upstream);
-  const safeIp = escapeHtmlBasic(sampleIp || '—');
-  const safeLimit = Math.max(50, Math.min(10000, Math.round(Number(dailyLimit) || DOH_DEFAULT_DAILY_LIMIT)));
-  return `<!DOCTYPE html>
-<html lang="id" dir="ltr">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<meta name="robots" content="noindex,nofollow" />
-<title>NIGHTLINES — Private DoH Resolver</title>
-<style>
-  :root{--bg:#f4efe4;--paper:#fbf8f1;--ink:#111111;--muted:#52504b;--line:#111111;--ok:#14532d;--ok-bg:#dcfce7;--bad:#7f1d1d;--bad-bg:#fee2e2;}
-  [data-theme="dark"]{--bg:#0c0c0d;--paper:#151517;--ink:#f1ece1;--muted:#a39e93;--line:#e5dfd2;--ok:#86efac;--ok-bg:#14301f;--bad:#fca5a5;--bad-bg:#3b1616;}
-  *{box-sizing:border-box;margin:0;padding:0;}
-  body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.7;padding:24px 14px;}
-  .sheet{max-width:760px;margin:0 auto;background:var(--paper);border:2px solid var(--line);box-shadow:6px 6px 0 var(--line);padding:24px;}
-  .top{display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:3px double var(--line);padding-bottom:12px;margin-bottom:16px;flex-wrap:wrap;}
-  .brand{font-family:Georgia,serif;font-weight:900;font-size:1.5rem;letter-spacing:.08em;}
-  .badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1.5px solid var(--line);font-weight:700;font-size:.82rem;background:${ok ? 'var(--ok-bg)' : 'var(--bad-bg)'};color:${ok ? 'var(--ok)' : 'var(--bad)'};}
-  .url-box{direction:ltr;text-align:left;font-family:ui-monospace,Consolas,monospace;font-size:.86rem;background:var(--bg);border:1.5px solid var(--line);padding:12px;word-break:break-all;margin:12px 0;}
-  .btns{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px;}
-  button,a.btn{cursor:pointer;background:var(--ink);color:var(--paper);border:1.5px solid var(--line);padding:8px 14px;font-weight:700;font-size:.85rem;text-decoration:none;display:inline-flex;align-items:center;gap:6px;--sh-d:3px;box-shadow:var(--sh-d) var(--sh-d) 0 0 var(--line);transform:translate3d(0,0,0);transition:transform .16s cubic-bezier(.22,1,.36,1),box-shadow .16s cubic-bezier(.22,1,.36,1);}
-  button:hover,a.btn:hover{transform:translate3d(-1px,-1px,0);box-shadow:calc(var(--sh-d) + 1px) calc(var(--sh-d) + 1px) 0 0 var(--line);}
-  button:active,a.btn:active{transform:translate3d(var(--sh-d),var(--sh-d),0);box-shadow:0 0 0 0 var(--line);transition-duration:.06s;}
-  button.sec,a.btn.sec{background:var(--paper);color:var(--ink);}
-  .ic{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto;}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:14px 0 18px;}
-  .kv{border:1px solid var(--line);padding:10px;background:var(--bg);}
-  .kv small{display:block;color:var(--muted);font-size:.75rem;}
-  .kv b{font-family:ui-monospace,Consolas,monospace;font-size:.92rem;direction:ltr;display:inline-block;}
-  h2{font-size:1rem;border-bottom:1px solid var(--line);padding-bottom:5px;margin:16px 0 10px;}
-  ul{padding-left:20px;font-size:.9rem;}
-  li{margin-bottom:7px;}
-  code{font-family:ui-monospace,Consolas,monospace;background:var(--bg);padding:1px 5px;border:1px solid var(--line);direction:ltr;display:inline-block;font-size:.82rem;}
-  .foot{margin-top:20px;padding-top:10px;border-top:1px solid var(--line);font-size:.78rem;color:var(--muted);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;}
-</style>
-</head>
-<body>
-  <div class="sheet">
-    <div class="top">
-      <div>
-        <div class="brand">NIGHTLINES · PRIVATE DoH</div>
-        <div style="font-size:.82rem;color:var(--muted)">Server DNS-over-HTTPS Pribadi (Anti-Sensor &amp; Anti-DNS Poisoning) · V${PANEL_VERSION}</div>
-      </div>
-      <div style="display:flex;gap:8px;align-items:center;">
-        <span class="badge">${ok ? `<svg class="ic" viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg> Aktif &amp; Siap (${rttMs}ms)` : `<svg class="ic" viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg> Galat Koneksi Upstream`}</span>
-        <button class="sec" type="button" id="th-btn" title="Ubah tema"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
-      </div>
-    </div>
-
-    <p style="font-size:.92rem;">Alamat ini adalah <b>server standar RFC 8484 DNS-over-HTTPS</b>. Membukanya langsung di browser akan menampilkan halaman panduan ini; untuk menggunakannya, tempel alamat di bawah pada pengaturan <b>Secure DNS</b> di browser atau klien Anda:</p>
-
-    <div class="url-box" id="doh-url">${safeUrl}</div>
-    <div class="btns">
-      <button type="button" id="copy-btn"><svg class="ic" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="1"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg><span id="copy-lbl">Salin Alamat DoH Pribadi</span></button>
-      <a class="btn sec" href="${safeUrl}?name=example.com&type=A" target="_blank" rel="noopener noreferrer"><span>Uji Langsung JSON DNS (example.com)</span><svg class="ic" viewBox="0 0 24 24"><path d="M7 17L17 7M7 7h10v10"/></svg></a>
-    </div>
-
-    <div class="grid">
-      <div class="kv"><small>Protokol Didukung</small><b>RFC 8484 (POST / ?dns=) + JSON</b></div>
-      <div class="kv"><small>Server Upstream</small><b>${safeUp}</b></div>
-      <div class="kv"><small>Uji Resolusi Langsung</small><b>${safeIp} (${rttMs}ms)</b></div>
-      <div class="kv"><small>Batas Pemakaian Token</small><b>${safeLimit}/hari · ${DOH_BURST_PER_MIN}/mnt · Max 4 KiB</b></div>
-    </div>
-
-    <div style="border:1.5px solid var(--line);background:var(--bad-bg);color:var(--ink);padding:12px;margin:12px 0;font-size:.86rem;">
-      <b>PERINGATAN PEMAKAIAN TERBATAS (NOT WHOLE-HOME DNS):</b> Endpoint Private DoH ini <b>BUKAN</b> untuk DNS seluruh rumah/router/LAN. Gunakan hanya pada 1–2 perangkat atau pengaturan <i>Remote DNS</i> klien proxy agar kuota Cloudflare Workers Free Plan (100.000 request/hari) tidak habis oleh trafik DNS jaringan rumah. Untuk DNS seluruh rumah, gunakan AdGuardHome, Pi-hole, atau resolver lokal di VPS/router Anda.
-    </div>
-
-    <h2>Cara Pengaturan di Browser &amp; Klien</h2>
-    <ul>
-      <li><b>Chrome / Brave / Edge (Windows, Mac, Android):</b> Buka <code>Settings → Privacy and security → Security → Use secure DNS</code>, pilih <code>With Custom</code>, lalu tempel tautan di atas.</li>
-      <li><b>Firefox:</b> Buka <code>Settings → Privacy &amp; Security → DNS over HTTPS → Max Protection</code>, pilih <code>Custom</code>, lalu masukkan tautan di atas.</li>
-      <li><b>v2rayNG / MahsaNG / Hiddify / Streisand:</b> Pada pengaturan <code>Remote DNS</code> atau <code>DoH</code> klien, masukkan tautan lengkap <code>https://...</code> ini (sudah disuntikkan otomatis pada langganan NIGHTLINES).</li>
-      <li><b>Catatan Penting Android:</b> Menu <i>Private DNS</i> di pengaturan sistem Android hanya menerima protokol <code>DoT (port 853 tanpa https://)</code>; untuk Android, masukkan tautan di atas ke dalam <b>Chrome / Firefox</b> atau aplikasi <b>Intra / RethinkDNS</b>.</li>
-    </ul>
-
-    <div class="foot">
-      <span style="display:inline-flex;align-items:center;gap:6px"><svg class="ic" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg> Layanan 100% Gratis &amp; Sumber Terbuka — Tidak Untuk Dijual (100% Free &amp; Not For Sale)</span>
-      <span dir="ltr">NIGHTLINES V${PANEL_VERSION}</span>
-    </div>
-  </div>
-  <script>
-    (function(){
-      var root=document.documentElement;
-      function lsGet(k){try{return localStorage.getItem(k);}catch(e){return null;}}
-      function lsSet(k,v){try{localStorage.setItem(k,v);}catch(e){}}
-      if(lsGet('nl_theme')==='dark')root.setAttribute('data-theme','dark');
-      document.getElementById('th-btn').onclick=function(){
-        var next=root.getAttribute('data-theme')==='dark'?'light':'dark';
-        root.setAttribute('data-theme',next);
-        lsSet('nl_theme',next);
-      };
-      document.getElementById('copy-btn').onclick=function(){
-        var lbl=document.getElementById('copy-lbl');
-        var val=document.getElementById('doh-url').textContent||'';
-        var done=function(){lbl.textContent='Tersalin';setTimeout(function(){lbl.textContent='Salin Alamat DoH Pribadi';},1800);};
-        try{
-          if(navigator.clipboard&&navigator.clipboard.writeText){
-            navigator.clipboard.writeText(val).then(done).catch(function(){
-              var ta=document.createElement('textarea');ta.value=val;ta.style.position='fixed';ta.style.opacity='0';
-              document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(e){}
-              document.body.removeChild(ta);done();
-            });
-            return;
-          }
-        }catch(e){}
-        var ta=document.createElement('textarea');ta.value=val;ta.style.position='fixed';ta.style.opacity='0';
-        document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(e){}
-        document.body.removeChild(ta);done();
-      };
-    })();
-  </script>
-</body>
-</html>`;
-}
-
-function buildDoHLimitedHeaders(extra = {}, quotaInfo = null) {
-  const headers = {
-    ...extra,
-    'x-nightlines-doh-scope': 'limited-client-only',
-  };
-  if (quotaInfo && typeof quotaInfo.used === 'number' && typeof quotaInfo.limit === 'number') {
-    headers['x-nightlines-doh-quota'] = `${quotaInfo.used}/${quotaInfo.limit}`;
-  }
-  return headers;
-}
-
-async function readBoundedBytes(request, maxBytes) {
-  if (!request?.body) {
-    const ab = await request.arrayBuffer();
-    if (ab.byteLength > maxBytes) return { tooLarge: true, bytes: null };
-    return { tooLarge: false, bytes: new Uint8Array(ab) };
-  }
-  const reader = request.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        total += value.byteLength;
-        if (total > maxBytes) {
-          try { await reader.cancel(); } catch {}
-          return { tooLarge: true, bytes: null };
-        }
-        chunks.push(value);
-      }
-    }
-  } finally {
-    try { reader.releaseLock(); } catch {}
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.byteLength;
-  }
-  return { tooLarge: false, bytes: out };
-}
-
-export async function handlePrivateDoH(request, upstreamDoH = 'https://1.1.1.1/dns-query', options = {}) {
-  try {
-    const reqSignal = request?.signal || null;
-    const url = new URL(request.url);
-    const quotaInfo = options && typeof options === 'object' ? (options.quotaInfo || null) : null;
-    const dailyLimit = Math.max(50, Math.min(10000, Math.round(Number(options?.dailyLimit) || DOH_DEFAULT_DAILY_LIMIT)));
-    const safeUpstream = /^https:\/\//i.test(String(upstreamDoH || ''))
-      ? upstreamDoH
-      : 'https://1.1.1.1/dns-query';
-
-    if (request.method === 'OPTIONS') {
-      return new Response(null, {
-        status: 204,
-        headers: buildDoHLimitedHeaders({
-          'access-control-allow-origin': '*',
-          'access-control-allow-methods': 'GET, POST, OPTIONS',
-          'access-control-allow-headers': 'content-type, accept',
-        }, quotaInfo),
-      });
-    }
-
-    if (request.method === 'POST') {
-      const declaredLen = Number(request.headers.get('content-length') || 0);
-      if (declaredLen > DOH_MAX_QUERY_BYTES) {
-        dohQuotaStats.blockedOversize++;
-        return new Response('DNS message too large (max 4096 bytes)', {
-          status: 413,
-          headers: buildDoHLimitedHeaders({ 'cache-control': 'no-store' }, quotaInfo),
-        });
-      }
-      const { tooLarge, bytes: body } = await readBoundedBytes(request, DOH_MAX_QUERY_BYTES);
-      if (tooLarge) {
-        dohQuotaStats.blockedOversize++;
-        return new Response('DNS message too large (max 4096 bytes)', {
-          status: 413,
-          headers: buildDoHLimitedHeaders({ 'cache-control': 'no-store' }, quotaInfo),
-        });
-      }
-      if (!body || body.byteLength < DOH_MIN_QUERY_BYTES) {
-        return new Response('Invalid DNS message size', {
-          status: 400,
-          headers: buildDoHLimitedHeaders({ 'cache-control': 'no-store' }, quotaInfo),
-        });
-      }
-      const res = await fetchWithTimeout(
-        safeUpstream,
-        {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/dns-message',
-            accept: 'application/dns-message',
-          },
-          body,
-        },
-        8000,
-        reqSignal
-      );
-      return new Response(res.body, {
-        status: res.status,
-        headers: buildDoHLimitedHeaders({
-          'content-type': res.headers.get('content-type') || 'application/dns-message',
-          'cache-control': 'no-store',
-          'access-control-allow-origin': '*',
-        }, quotaInfo),
-      });
-    }
-
-    if (request.method === 'GET' || request.method === 'HEAD') {
-      // 1) RFC 8484 Wireformat DoH: GET /dns-query/<token>?dns=<base64url>
-      if (url.searchParams.has('dns')) {
-        const dnsParam = url.searchParams.get('dns') || '';
-        if (dnsParam.length > 5464) {
-          dohQuotaStats.blockedOversize++;
-          return new Response('DNS query too large (max 4096 bytes)', {
-            status: 413,
-            headers: buildDoHLimitedHeaders({ 'cache-control': 'no-store' }, quotaInfo),
-          });
-        }
-        if (!dnsParam || dnsParam.length < 16 || !/^[A-Za-z0-9_-]+={0,2}$/.test(dnsParam)) {
-          return new Response('Invalid dns parameter', {
-            status: 400,
-            headers: buildDoHLimitedHeaders({ 'cache-control': 'no-store' }, quotaInfo),
-          });
-        }
-        const cacheKey = `get|${safeUpstream}|${dnsParam}`;
-        const hit = DOH_WIRE_CACHE.get(cacheKey);
-        if (hit && Date.now() < hit.exp) {
-          dohStats.hits++;
-          return new Response(request.method === 'HEAD' ? null : hit.bytes, {
-            status: 200,
-            headers: buildDoHLimitedHeaders({
-              'content-type': 'application/dns-message',
-              'cache-control': 'private, max-age=60',
-              'access-control-allow-origin': '*',
-              'x-nightlines-doh-cache': 'HIT',
-            }, quotaInfo),
-          });
-        }
-        dohStats.misses++;
-        const target = new URL(safeUpstream);
-        target.searchParams.set('dns', dnsParam);
-        const res = await fetchWithTimeout(
-          target.toString(),
-          { method: 'GET', headers: { accept: 'application/dns-message' } },
-          6000,
-          reqSignal
-        );
-        if (res.ok) {
-          const buf = new Uint8Array(await res.arrayBuffer());
-          if (buf.byteLength >= 12 && buf.byteLength <= 4096) {
-            setBoundedMap(DOH_WIRE_CACHE, cacheKey, { bytes: buf, exp: Date.now() + 60_000 }, DOH_WIRE_MAX);
-          }
-          return new Response(request.method === 'HEAD' ? null : buf, {
-            status: 200,
-            headers: buildDoHLimitedHeaders({
-              'content-type': res.headers.get('content-type') || 'application/dns-message',
-              'cache-control': 'private, max-age=60',
-              'access-control-allow-origin': '*',
-              'x-nightlines-doh-cache': 'MISS',
-            }, quotaInfo),
-          });
-        }
-        return new Response(request.method === 'HEAD' ? null : res.body, {
-          status: res.status,
-          headers: buildDoHLimitedHeaders({
-            'content-type': res.headers.get('content-type') || 'application/dns-message',
-            'cache-control': 'no-store',
-            'access-control-allow-origin': '*',
-          }, quotaInfo),
-        });
-      }
-
-      // 2) JSON DoH API: GET /dns-query/<token>?name=example.com&type=A
-      if (url.searchParams.has('name')) {
-        const qName = String(url.searchParams.get('name') || '').trim();
-        if (!qName || qName.length > 253 || /[\s/\\<>]/.test(qName)) {
-          return new Response('Invalid DNS name', {
-            status: 400,
-            headers: buildDoHLimitedHeaders({ 'cache-control': 'no-store' }, quotaInfo),
-          });
-        }
-        if (url.searchParams.has('type')) {
-          const qType = String(url.searchParams.get('type') || '').trim();
-          const isNumericType = /^[0-9]{1,5}$/.test(qType);
-          if (!/^([A-Z]{1,10}|[0-9]{1,5})$/i.test(qType) || (isNumericType && Number(qType) > 65535)) {
-            return new Response('Invalid DNS type', {
-              status: 400,
-              headers: buildDoHLimitedHeaders({ 'cache-control': 'no-store' }, quotaInfo),
-            });
-          }
-        }
-        const jsonBase = safeUpstream.includes('1.1.1.1')
-          ? 'https://cloudflare-dns.com/dns-query'
-          : safeUpstream;
-        const target = new URL(jsonBase);
-        for (const k of ['name', 'type', 'do', 'cd', 'ct']) {
-          if (url.searchParams.has(k)) target.searchParams.set(k, url.searchParams.get(k) || '');
-        }
-        const res = await fetchWithTimeout(
-          target.toString(),
-          { method: 'GET', headers: { accept: 'application/dns-json' } },
-          8000,
-          reqSignal
-        );
-        return new Response(request.method === 'HEAD' ? null : res.body, {
-          status: res.status,
-          headers: buildDoHLimitedHeaders({
-            'content-type': 'application/dns-json; charset=utf-8',
-            'cache-control': 'no-store',
-            'access-control-allow-origin': '*',
-          }, quotaInfo),
-        });
-      }
-
-      // 3) Direct browser visit (`GET /dns-query/<token>` with no query params):
-      //    Run a quick live upstream health check and render the interactive setup guide!
-      const t0 = Date.now();
-      let ok = false;
-      let sampleIp = '';
-      if (request.method === 'GET') {
-        try {
-          const probeBase = safeUpstream.includes('1.1.1.1')
-            ? 'https://cloudflare-dns.com/dns-query'
-            : safeUpstream;
-          const probeUrl = new URL(probeBase);
-          probeUrl.searchParams.set('name', 'example.com');
-          probeUrl.searchParams.set('type', 'A');
-          const probeRes = await fetchWithTimeout(
-            probeUrl.toString(),
-            { method: 'GET', headers: { accept: 'application/dns-json' } },
-            3500,
-            reqSignal
-          );
-          if (probeRes.ok) {
-            const data = await probeRes.json();
-            const aRec = (data?.Answer || []).find((r) => r && r.type === 1);
-            ok = Number(data?.Status) === 0;
-            sampleIp = aRec ? String(aRec.data) : 'OK';
-          }
-        } catch {
-          ok = false;
-        }
-      }
-      const rttMs = Date.now() - t0;
-      const cleanSelfUrl = `${url.origin}${url.pathname}`;
-      const html = renderDoHGuideHtml({
-        dohUrl: cleanSelfUrl,
-        upstream: safeUpstream,
-        ok,
-        rttMs,
-        sampleIp,
-        dailyLimit,
-      });
-      return new Response(request.method === 'HEAD' ? null : html, {
-        status: 200,
-        headers: buildDoHLimitedHeaders({
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'no-store, private',
-          'referrer-policy': 'no-referrer',
-          'x-frame-options': 'DENY',
-          'x-content-type-options': 'nosniff',
-          'x-robots-tag': 'noindex, nofollow, noarchive',
-          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
-        }, quotaInfo),
-      });
-    }
-
-    return new Response('Method Not Allowed', { status: 405 });
-  } catch {
-    return new Response(
-      JSON.stringify({ ok: false, error: 'Upstream DoH unreachable' }),
-      {
-        status: 502,
-        headers: buildDoHLimitedHeaders({
-          'content-type': 'application/json; charset=utf-8',
-          'cache-control': 'no-store',
-        }, options?.quotaInfo || null),
-      }
-    );
-  }
-}
-
 /* ------------------------------------------- Server-side ProxyIP / Chain probe */
 
 export async function probeOutboundEndpoint(spec, parentSignal = null, options = null) {
@@ -3563,4 +3105,37 @@ export async function handleTunnelXhttp(request, env, ctx, runtime) {
   }
 
   return new Response('Method Not Allowed', { status: 405 });
+}
+
+/* ------------------------------------ Extended Native Edge Protocol Handlers */
+
+function extendedProtocolDeps() {
+  return {
+    startTcpSession,
+    dialXhttpOutbound,
+    parseTunnelHeader,
+    safeCloseWS,
+    safeSendWS,
+    safeCloseSocket,
+    safeWriteSocket,
+    makeReadableWS,
+    toBytes,
+    extractPathProxyOverride,
+  };
+}
+
+export async function handleTunnelShadowsocks(request, env, ctx, runtime) {
+  return runShadowsocksWS(request, env, ctx, runtime, extendedProtocolDeps());
+}
+
+export async function handleRawWsTunnel(request, env, ctx, runtime) {
+  return runRawWsTunnel(request, env, ctx, runtime, extendedProtocolDeps());
+}
+
+export async function handleSocks5OverWS(request, env, ctx, runtime) {
+  return runSocks5OverWS(request, env, ctx, runtime, extendedProtocolDeps());
+}
+
+export async function handleTunnelGrpc(request, env, ctx, runtime) {
+  return runTunnelGrpc(request, env, ctx, runtime, extendedProtocolDeps());
 }

@@ -1,4 +1,4 @@
-# Nightlines v1.3.0
+# Nightlines v1.4.0
 
 Panel proxy multi-protokol serverless (VLESS WebSocket/XHTTP, VMess AEAD, Trojan, Private DoH, dan Telegram Web Proxy) untuk Cloudflare Workers & Pages. Gratis, sumber terbuka, dan dibundel menjadi satu file ES Module di bawah 1 MiB.
 
@@ -59,7 +59,7 @@ npx wrangler deploy
 
 ## Mode Standalone vs Mode +VPS
 
-Nightlines v1.3.0 mendukung dua mode operasi outbound yang dapat diganti langsung dari panel admin (`/panel` → kartu **Outbound: ProxyIP, NAT64 & Chain**):
+Nightlines v1.4.0 mendukung dua mode operasi outbound yang dapat diganti langsung dari panel admin (`/panel` → kartu **Outbound: ProxyIP, NAT64 & Chain**):
 
 | Aspek | Mode Standalone (Default) | Mode +VPS (Cloady / VPS) |
 | --- | --- | --- |

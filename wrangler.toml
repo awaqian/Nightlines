@@ -39,5 +39,10 @@ dataset = "nightlines_metrics"
 [observability]
 enabled = false
 
+# Optional Cron Trigger (every 6h) for scheduled ProxyIP auto-pruning & Quota Guard Telegram alerts.
+# Secrets (never hardcode): `wrangler secret put TG_ALERT_BOT_TOKEN` & `wrangler secret put TG_ALERT_CHAT_ID`.
+# [triggers]
+# crons = ["0 */6 * * *"]
+
 [placement]
 mode = "smart"

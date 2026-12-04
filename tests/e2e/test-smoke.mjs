@@ -125,7 +125,9 @@ try {
 
   const rDohHtml = await fetch(`${BASE}/dns-query/${subToken}`, { headers: { accept: 'text/html' } });
   assert.equal(rDohHtml.status, 200);
-  assert((await rDohHtml.text()).includes('NIGHTLINES · PRIVATE DoH'));
+  const dohHtmlBody = await rDohHtml.text();
+  assert(dohHtmlBody.includes('NIGHTLINES Private DoH'), 'DoH guide must render its NIGHTLINES brand heading');
+  assert(dohHtmlBody.includes('NOT WHOLE-HOME DNS'), 'DoH guide must render the limited-scope notice');
 
   const tgSecret = setupData.settings.tgProxySecret;
   const hmacCap = crypto

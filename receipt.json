@@ -1,37 +1,513 @@
 {
-  "task": "Nightlines 1.3.0 P3: hardened multi-client subscriptions, one-time Press Pass (/sub/pass/<token>), limited-use Private DoH, release alignment & artifacts",
-  "status": "pass",
+  "task": "Nightlines 1.4.0 merge: selective source merge of v1.4.0 into nightlines-vpc (Shadowsocks SIP003 WS, WSTunnel /wst, SOCKS5-WS, gRPC Hunk, modular DoH + DNSTT passthrough, dnstt-bridge, subscription exports for SS-WS + VLESS gRPC, CSS unslop)",
+  "version": "1.4.0",
+  "status": "verified-build-and-tests",
+  "verified_build_at": "2026-12-04T04:21:38Z",
+  "tests_verified_at": "2026-12-04T04:21:38Z",
+  "verified_in_run": "RUN 5a (fresh full re-verification of the whole tree: 20/20 suites, 107 PASS / 0 FAIL, build + obfuscate + node --check + dynamic smoke on both bundles, git diff --check clean, gitleaks gate clean). No commit, push, deploy, tag or release.",
   "tests": {
     "ran": true,
-    "passed": 18,
+    "not_run_yet": false,
+    "passed": 20,
     "failed": 0,
-    "command": "npm run types:check && npm run lint && npm run test:all && npm run test:vpc"
+    "suites_total": 20,
+    "assertion_pass_lines": 107,
+    "assertion_fail_lines": 0,
+    "node_test_cases": 5,
+    "command": "XDG_CONFIG_HOME=\"$PWD/.tmp-xdg\" npm run test:all",
+    "exit_code": 0,
+    "raw_log": "test-all-raw.log",
+    "raw_log_note": "test-all-raw.log (gitignored) now holds the FRESH RUN 5a log, overwriting the RUN 4b/4d log, so the pointer matches the totals above.",
+    "fresh_in_this_run": true,
+    "note": "RUN 5a re-ran the full chain FRESH on the current tree (after the src/ui/style.css trailing-whitespace strip, before the rebuild): `XDG_CONFIG_HOME=\"$PWD/.tmp-xdg\" npm run test:all` exit 0, 20 suites (21 `> nightlines@1.4.0 test:` header lines minus the test:all wrapper), 107 PASS assertion-group lines, 0 FAIL lines, 5/5 node:test cases in test:xhttp-hardening, python verifier 4/4 (measured the then-current artifacts clean_bytes=954789 / obf_bytes=871604). The XDG_CONFIG_HOME override is still required because $HOME/.config is read-only (EROFS) in this sandbox; no assertion was relaxed or skipped. The artifacts were rebuilt AFTER this run (RUN 5a build/obfuscate step) so the bundles on disk are now clean_bytes=955360 / obf_bytes=871804 - the python verifier was re-run standalone after the rebuild and still passes 4/4 on those bytes. Earlier history: the 20-suite totals first came from RUN 4b; RUN 4d was a scoped fix run that did NOT re-run test:all.",
+    "per_suite": {
+      "test:storage": {
+        "pass_lines": 5,
+        "fail_lines": 0
+      },
+      "test:network": {
+        "pass_lines": 1,
+        "fail_lines": 0
+      },
+      "test:releases": {
+        "pass_lines": 4,
+        "fail_lines": 0
+      },
+      "test:regression": {
+        "pass_lines": 7,
+        "fail_lines": 0
+      },
+      "test:pages": {
+        "pass_lines": 2,
+        "fail_lines": 0,
+        "note": "unit + real local workerd Pages runtime"
+      },
+      "test:smoke": {
+        "pass_lines": 1,
+        "fail_lines": 0,
+        "note": "live wrangler dev --local, 7 routes + /tools/network-lab + DoH HTML + TG Web Proxy WS"
+      },
+      "test:vmess": {
+        "pass_lines": 7,
+        "fail_lines": 0
+      },
+      "test:chain": {
+        "pass_lines": 7,
+        "fail_lines": 0,
+        "summary": "ALL 7/7"
+      },
+      "test:fallback": {
+        "pass_lines": 11,
+        "fail_lines": 0,
+        "summary": "ALL 11/11"
+      },
+      "test:compat": {
+        "pass_lines": 6,
+        "fail_lines": 0
+      },
+      "test:hardening": {
+        "pass_lines": 5,
+        "fail_lines": 0,
+        "summary": "ALL 5/5"
+      },
+      "test:primary-chain": {
+        "pass_lines": 6,
+        "fail_lines": 0,
+        "summary": "ALL 6/6"
+      },
+      "test:vpc": {
+        "pass_lines": 8,
+        "fail_lines": 0,
+        "summary": "ALL 8/8"
+      },
+      "test:hybrid": {
+        "pass_lines": 6,
+        "fail_lines": 0,
+        "summary": "ALL 6/6"
+      },
+      "test:advanced": {
+        "pass_lines": 5,
+        "fail_lines": 0,
+        "summary": "ALL 5/5"
+      },
+      "test:gaming": {
+        "pass_lines": 8,
+        "fail_lines": 0,
+        "summary": "ALL 8/8"
+      },
+      "test:xhttp": {
+        "pass_lines": 8,
+        "fail_lines": 0,
+        "summary": "ALL 8/8"
+      },
+      "test:xhttp-hardening": {
+        "pass_lines": 1,
+        "fail_lines": 0,
+        "node_test_cases": 5,
+        "node_test_pass": 5,
+        "node_test_fail": 0
+      },
+      "test:release": {
+        "pass_lines": 5,
+        "fail_lines": 0
+      },
+      "test:python": {
+        "pass_lines": 4,
+        "fail_lines": 0,
+        "summary": "ALL 4/4 PYTHON VERIFICATION CHECKS PASSED (Python 3.12.3)"
+      }
+    },
+    "extra_suites_run_separately": {
+      "command": "XDG_CONFIG_HOME=\"$PWD/.tmp-xdg\" npm run test:hybrid && npm run test:advanced && npm run test:extended",
+      "raw_log": "test-v140-new-suites-raw.log",
+      "test:hybrid": {
+        "exit_code": 0,
+        "pass_lines": 6,
+        "summary": "ALL 6/6 HYBRID VPS DUAL-ROUTE TESTS PASSED!"
+      },
+      "test:advanced": {
+        "exit_code": 0,
+        "pass_lines": 5,
+        "summary": "ALL 5/5 ADVANCED NIGHTLINES FEATURES TESTS PASSED!"
+      },
+      "test:extended": {
+        "exit_code": 0,
+        "pass_lines": 1,
+        "summary": "PASS: test-extended-protocols.mjs (Shadowsocks SIP003 AEAD, WSTunnel, SOCKS5-WS, gRPC handler+codec, DNSTT DoH, Subscriptions)"
+      },
+      "note": "Re-run in RUN 4b after the six fixes (defect 3 and the new gRPC handler tests live in test:extended, defects 5 and 6 in test:advanced). Exit 0."
+    }
   },
-  "files_changed": [
-    "src/core/crypto.js",
-    "src/core/storage.js",
-    "src/core/protocols.js",
-    "src/core/sub.js",
-    "src/core/worker.js",
-    "src/core/changes.js",
-    "src/ui/index.html",
-    "src/ui/app.js",
-    "README.md",
-    "CHANGELOG.md",
-    "tests/unit/test-hardening.mjs",
-    "tests/unit/test-gaming-doh.mjs",
-    "src/generated/ui.js",
-    "src/generated/network-lab.js",
-    "src/generated/public-assets.js",
-    "worker-single-file.js",
-    "nightlines-installer.js",
-    "Nightlines-Network-Lab.html",
-    "worker-configuration.d.ts",
-    "/home/hatch/workspace/debian-load-check/nightlines-1.3.0-checkpoint.md",
-    "/home/hatch/workspace/debian-load-check/nightlines-1.3.0-2026-12-03.md",
-    "/home/hatch/workspace/debian-load-check/nightlines-1.3.0-release/worker-single-file.js",
-    "/home/hatch/workspace/debian-load-check/nightlines-1.3.0-release/worker-single-file.obf.js",
-    "/home/hatch/workspace/debian-load-check/nightlines-1.3.0-release/SHA256SUMS.txt"
+  "runs": {
+    "run1": {
+      "scope": "selective merge only",
+      "tests_ran": false,
+      "note": "RUN 1 of 5 = merge only. No lint/tests/build/commit/push/deploy executed. Test numbers intentionally omitted; verification deferred to a later run."
+    },
+    "run2": {
+      "scope": "build verification (npm ci, types:check, lint, build, clean+obf artifact checks)",
+      "outcome": "checks completed and passed; session died before this receipt and the progress note were written",
+      "results": [
+        {
+          "step": "npm ci",
+          "exit_code": 0,
+          "result": "pass",
+          "detail": "186 packages installed",
+          "verified_in": "RUN 2"
+        },
+        {
+          "step": "npm run types:check",
+          "exit_code": 0,
+          "result": "pass",
+          "detail": "wrangler types --check, no diff",
+          "verified_in": "RUN 2"
+        },
+        {
+          "step": "npm run lint",
+          "exit_code": 0,
+          "result": "pass",
+          "detail": "eslint . — 0 errors, 0 warnings",
+          "verified_in": "RUN 2"
+        },
+        {
+          "step": "npm run build",
+          "exit_code": 0,
+          "result": "pass",
+          "detail": "single-file bundle + installer built cleanly",
+          "verified_in": "RUN 2"
+        },
+        {
+          "step": "worker-single-file.js (clean bundle)",
+          "result": "pass",
+          "size_bytes": 954569,
+          "banner": "v1.4.0",
+          "checks": [
+            "node --check exit 0",
+            "dynamic smoke: typeof default.fetch === 'function'",
+            "dynamic smoke: HTTP 200 for /favicon.ico"
+          ],
+          "verified_in": "RUN 2"
+        },
+        {
+          "step": "worker-single-file.obf.js (obfuscated bundle)",
+          "result": "pass",
+          "size_bytes": 871574,
+          "size_limit_bytes": 1048576,
+          "size_headroom_bytes": 177002,
+          "built_at": "2026-12-04T03:08:25Z",
+          "build_command": "obfuscate step of tools/nightlines-ship.sh with npm_config_cache override",
+          "checks": [
+            "node --check exit 0",
+            "dynamic smoke: typeof default.fetch === 'function'",
+            "dynamic smoke: HTTP 200 for /favicon.ico"
+          ],
+          "verified_in": "RUN 2b"
+        },
+        {
+          "step": "repo hygiene: remove .npm-cache-tmp/",
+          "result": "pass",
+          "detail": "64M npm cache left behind by the obfuscate retry removed with rm -rf; no longer present in git status",
+          "verified_in": "RUN 2b"
+        }
+      ],
+      "transport_failure": {
+        "occurred": true,
+        "honest_note": "The RUN 2 session died on a WorkBuddy tunnel drop (TRANSPORT ECONNREFUSED 127.0.0.1:8788) AFTER the npm ci / types:check / lint / build / clean-bundle checks had already passed, but BEFORE receipt.json was updated and before the progress note was written. RUN 2b re-did the remaining work from disk: it did not re-run npm ci, types:check, lint or build; it trusted the coordinator-verified numbers above, and freshly verified the obfuscated artifact itself.",
+        "unverified_by_this_run": "test:all (never executed in RUN 2 or RUN 2b)"
+      }
+    },
+    "run3": {
+      "scope": "full test suite only (no commit, no push, no deploy)",
+      "outcome": "green: 20/20 suites pass, 0 failures, exit 0",
+      "command": "XDG_CONFIG_HOME=\"$PWD/.tmp-xdg\" npm run test:all",
+      "raw_log": "test-all-raw.log",
+      "fixes": [
+        {
+          "failure_class": "test:smoke — AssertionError at tests/e2e/test-smoke.mjs:128: /dns-query/<token> body did not include 'NIGHTLINES · PRIVATE DoH'",
+          "root_cause": "Stale test expectation, not a code regression. v1.4.0 replaced the inline DoH page with the modular engine src/core/doh.js, whose renderDoHGuideHtml() renders '<h1>NIGHTLINES Private DoH</h1>' and '<title>NIGHTLINES — Private DoH & DNSTT Relay</title>'. The same stale string exists in the upstream v1.4.0 reference tree (nl140-src/Nightlines-main: identical doh.js renderer AND identical failing assertion in its own test-smoke.mjs), i.e. an upstream test/code mismatch carried in by the merge.",
+          "fix": "Updated the expectation to the shipped v1.4.0 markup and made it stricter: now asserts BOTH 'NIGHTLINES Private DoH' (brand heading) AND 'NOT WHOLE-HOME DNS' (limited-scope notice). Applied to tests/e2e/test-smoke.mjs and the same stale assertion in tests/e2e/test.mjs:390.",
+          "retries_used": 1,
+          "reverified_by": "npm run test:smoke exit 0, then full npm run test:all exit 0"
+        },
+        {
+          "failure_class": "test:python — AssertionError: Version mismatch in src/core/worker.js: expected 'NIGHTLINES v1.4.0'",
+          "root_cause": "Incomplete version bump during the merge: package.json and src/core/changes.js were at 1.4.0 while three release markers still said v1.3.0 (src/core/worker.js header comment, scripts/build.mjs header comment, README.md H1 + one body sentence). tools/verify-nightlines.py enforces version parity across exactly those files. The upstream v1.4.0 reference tree has the identical stale markers, so upstream's own test:python fails the same way.",
+          "fix": "Bumped the three stale markers to v1.4.0 (comment/doc only). No runtime code path touched; the built bundle banner was already v1.4.0 and the bundle contains neither edited comment string (verified by grep: 0 hits), so the artifacts are unchanged — sha256 still 640c548a… / 5a7e5224….",
+          "retries_used": 1,
+          "reverified_by": "npm run test:python exit 0 (ALL 4/4), npm run lint exit 0, then full npm run test:all exit 0"
+        },
+        {
+          "failure_class": "test:pages / test:smoke — wrangler EROFS on /home/hatch/.config/.wrangler/{logs,registry}",
+          "root_cause": "Sandbox artifact: $HOME/.config is mounted read-only in this environment, so wrangler cannot create its log/registry directories. Not a repository defect.",
+          "fix": "Ran the suites with XDG_CONFIG_HOME pointed at a repo-local writable directory (wrangler honors XDG_CONFIG_HOME on Linux). Command string unchanged; no test weakened, nothing skipped.",
+          "retries_used": 1,
+          "reverified_by": "npm run test:pages exit 0 (2 PASS), npm run test:smoke exit 0"
+        }
+      ],
+      "environment_note": "All numbers come from the fresh final run captured in test-all-raw.log (exit 0). XDG_CONFIG_HOME is a sandbox workaround only; on a normal machine plain `npm run test:all` is expected to behave identically.",
+      "not_done": "No commit, no push, no deploy, no rebuild (not required: comment-only edits, artifacts byte-identical and re-verified by test:release + test:python)."
+    },
+    "run4b": {
+      "scope": "RUN 4b of 5 - fix the six blocking defects from the RUN 4 review (no commit, no push, no deploy)",
+      "outcome": "green: six defects fixed or re-verified, lint 0/0, bundles rebuilt + smoke-tested, test:all 20/20 suites exit 0",
+      "defects": [
+        {
+          "id": 1,
+          "file": "src/core/grpc.js",
+          "defect": "Initial gRPC payload was computed as headerBytes.subarray(parsed.rawDataIndex). parseTunnelHeader() has no rawDataIndex field, so subarray(undefined) returned the whole buffer and the VLESS/Trojan header itself was sent as payload; dialXhttpOutbound also ignored the option, so nothing was written before the pump.",
+          "fix": "initialPayload = parsed.rawClientData (post-header payload); removed the dead initialPayload option from the dialXhttpOutbound call; write initialPayload to the remote socket right after dial and count only bytes that the write actually accepted.",
+          "red": "tests/unit/test-extended-protocols.mjs section 6: AssertionError \"\" !== \"HELLO-WORLD\" (nothing reached the upstream socket).",
+          "green": "same suite exits 0; the upstream socket receives exactly HELLO-WORLD."
+        },
+        {
+          "id": 2,
+          "file": "src/core/grpc.js",
+          "defect": "The header-decoding loop did `break` after the frame that completed the tunnel header, discarding every later frame decoded from the same request chunk; the VLESS reply header was also fabricated from a non-existent parsed.vlessVersion.",
+          "fix": "Collect those frames into pendingPayloads and forward them in order after initialPayload, before starting upPump; the response header now uses parsed.responseHeader.",
+          "red": "With `break` temporarily restored the suite fails with AssertionError \"gRPC handler must forward frames that follow the auth frame within the same chunk\" \"\" !== \"SECOND-FRAME\" (exit 1); with `continue` restored it exits 0.",
+          "green": "test:extended exit 0 (second-frame forwarding asserted)."
+        },
+        {
+          "id": 3,
+          "file": "src/core/sub.js",
+          "defect": "Sing-box VLESS gRPC nodes were gated out by `&& n.transport !== 'grpc'`.",
+          "fix": "Already fixed on disk before RUN 4b (gate removed); re-verified, no edit needed in this run. The Clash twin gate at sub.js:1094/1143 was re-read and is sound (it only skips the UUID requirement, not the node).",
+          "red": "n/a (fix pre-existed this run)",
+          "green": "test:extended section 5 asserts the sing-box VLESS gRPC outbound (uuid + transport grpc) and passes."
+        },
+        {
+          "id": 4,
+          "file": "src/core/sub.js",
+          "defect": "Xray export emitted ws/wsSettings for gRPC nodes and Shadowsocks server entries had no cipher method.",
+          "fix": "Xray streamSettings now uses network \"grpc\" + grpcSettings{serviceName: node.grpcServiceName || \"NightlinesTun\", multiMode: false}; SS servers carry method: node.method || settings.ssMethod || \"aes-128-gcm\". Both were already present in the working tree at the start of this run and are now pinned by assertions.",
+          "red": "test:extended failed at the Xray assertions before the fix. The last remaining failure was the SS password, which the test wrongly expected to be the subToken: the SS server derives the AEAD key from matchedUser.uuid (src/core/shadowsocks.js:248), so the assertion was corrected to the UUID (exporting the subToken would hand clients a key the server never uses).",
+          "green": "test:extended exit 0; grpc network + grpcSettings + cipher method + uuid password asserted."
+        },
+        {
+          "id": 5,
+          "file": "src/core/quota-guard.js",
+          "defect": "evaluateQuotaPressure() read requestsToday/todayRequests/requests but not usedToday - the counter worker.js actually writes - so real usage always evaluated as 0 and throttling/alerts never fired.",
+          "fix": "requestsToday = Number(usage.usedToday ?? usage.requestsToday ?? usage.todayRequests ?? usage.requests ?? 0).",
+          "red": "Scratch harness and test:advanced both showed 0 !== 85000 with level stuck at \"ok\" at 85% of the daily quota.",
+          "green": "test:advanced exit 0 (usedToday 85000 -> warn, 96000 -> critical, legacy requestsToday fallback still works)."
+        },
+        {
+          "id": 6,
+          "file": "src/core/sub.js",
+          "defect": "buildClashYaml() emitted the root `tun:` block in the middle of the `dns:` mapping, so default-nameserver/nameserver became children of tun and Clash saw an empty dns section.",
+          "fix": "Moved the tun block after the indented default-nameserver/nameserver entries (still before `proxies:`).",
+          "red": "test:advanced AssertionError at \"Clash router profile must finish the dns block (default-nameserver/nameserver) before the root tun block\" (exit 1).",
+          "green": "test:advanced exit 0; the dns block now contains default-nameserver + nameserver and no longer swallows proxies."
+        },
+        {
+          "id": "gap4",
+          "file": "docs/archive/NIGHTLINES-v1.0.0-AUDIT-REPORT.md",
+          "defect": "The 1.0.0 audit report was tracked at the repository root while the archived copy was untracked.",
+          "fix": "Verified both copies were byte-identical (sha256 9cc7ce65e1051784a5efbda8299ec95dd577406260cda72eec72d342d7e5454b) before touching anything, then `git rm` the root copy and `git add` the docs/archive copy.",
+          "red": "n/a (file move)",
+          "green": "git status shows `R  NIGHTLINES-v1.0.0-AUDIT-REPORT.md -> docs/archive/NIGHTLINES-v1.0.0-AUDIT-REPORT.md`; the root path no longer exists and the archived sha256 is unchanged."
+        }
+      ],
+      "test_fixture_fixes": [
+        "tests/unit/test-extended-protocols.mjs section 6 fixture user lacked `enabled: true`, so evaluateUserStatus() marked it \"paused\" and handleTunnelGrpc() answered 403 Forbidden - the handler test failed for the wrong reason. Added `enabled: true` so it fails on payload forwarding (the real defect) instead of auth.",
+        "The same section asserted a raw (unframed) downstream body; a gRPC transport must answer in Hunk frames, so the assertion now decodes the frames and then checks [version,0] + the remote bytes.",
+        "Section 5 asserted the Xray Shadowsocks password equals the subToken; corrected to the UUID (see defect 4)."
+      ],
+      "verification": {
+        "types_check": "npm run types:check -> exit 0 (worker-configuration.d.ts up to date)",
+        "lint": "npm run lint -> exit 0, 0 errors / 0 warnings",
+        "build": "npm run build -> exit 0, worker-single-file.js 954620 bytes, sha256 356d053b..., signature audit 0 matches across 52 banned patterns",
+        "obfuscate": "npx -y javascript-obfuscator@4.1.1 worker-single-file.js --output worker-single-file.obf.js --config config/obfuscate-config.json -> exit 0, 871667 bytes, sha256 d68b78db..., 176909 bytes under the 1 MiB gate (1,048,576 - 871,667; the earlier 177,909 was arithmetic-only wrong and was corrected in RUN 4d)",
+        "smoke": "dynamic import of both artifacts: default.fetch(new Request(\"https://example.com/favicon.ico\")) returned 200 for clean and obf",
+        "test_all": "XDG_CONFIG_HOME=\"$PWD/.tmp-xdg\" npm run test:all -> exit 0, 20 suites, 107 PASS lines, 0 FAIL, 5/5 node:test cases",
+        "suites_separately": "test:hybrid 6/6, test:advanced 5/5, test:extended PASS - all exit 0 (test-v140-new-suites-raw.log)"
+      },
+      "environment_note": "The obfuscator ran with npm_config_cache pointed at a repo-local directory because $HOME/.npm is read-only here (EROFS); that cache directory was deleted afterwards. XDG_CONFIG_HOME is likewise a sandbox workaround, not a test change.",
+      "not_done": "No commit, no push, no deploy. The reviewer non-blocking items (grpc.js write backpressure, doh.js:451 response buffering) were intentionally deferred and are recorded in known_gaps."
+    },
+    "run4d": {
+      "scope": "RUN 4d of 5 - fix the ONE blocking issue from the RUN 4c re-review (src/core/grpc.js:190 dialer-contract guard) plus two non-blocking cleanups. Small scoped run: no commit, no push, no deploy, no tag/release.",
+      "outcome": "green: blocking issue fixed with red->green proof, test mock aligned with the real dialer contract, reply-header fixture now distinguishable, obfuscation headroom corrected, bundles rebuilt + node --check + dynamic smoke on both artifacts, scoped suites all exit 0 A second blocking defect was found by the read-only reviewer during the run (the handler discarded dialRes.initialPreRead, i.e. the bytes a chained HTTPS-CONNECT dial already consumed) and was fixed in the same run with its own red->green regression (section 6d).",
+      "defects": [
+        {
+          "id": 1,
+          "file": "src/core/grpc.js",
+          "defect": "The dial guard was `if (!dialRes?.ok || !dialRes.socket)`, but dialXhttpOutbound() (src/core/protocols.js:2489) resolves { socket, initialPreRead, route, mode, attempts } with NO `ok` field, and reports failures by throwing ALL_ROUTES_FAILED after closing its own socket (src/core/protocols.js:2490-2518). Every successful production dial was therefore answered with 502 before the payload pump started, leaving the opened socket unclosed.",
+          "fix": "Guard on the real contract only: `const remoteSocket = dialRes?.socket`, then 502 when it is missing OR lacks readable/writable, calling safeCloseSocket(remoteSocket) first so the failure path cannot leak the opened connection. The dial await is wrapped in try/catch so the documented throw path also maps to 502 instead of escaping the handler. No other statement in the file changed.",
+          "red": "With the old guard still in place and the mock returning the production shape: tests/unit/test-extended-protocols.mjs:476 AssertionError 502 !== 200, exit 1 - exactly the RUN 4c finding (a real dial is rejected).",
+          "green": "npm run test:extended -> exit 0 (PASS). Section 6a: 200 + upstream receives exactly HELLO-WORLD; 6c-i: unusable dial result -> 502 + exactly one safeCloseSocket(the handed socket) + zero upstream writes; 6c-ii: throwing dial (ALL_ROUTES_FAILED) -> 502 + zero upstream writes."
+        },
+        {
+          "id": 2,
+          "file": "src/core/grpc.js",
+          "found_by": "the RUN 4d read-only reviewer (reproduced in memory: status 200 with a zero-byte body, 16 pre-read bytes discarded)",
+          "defect": "The handler ignored dialRes.initialPreRead. A chained dial (HTTPS CONNECT proxy) consumes the first bytes of the tunnel while negotiating and returns them as `leftover` (src/core/chain.js:610-626,733), which the dialer surfaces as initialPreRead (src/core/protocols.js:2431,2489) and the XHTTP callers replay (src/core/protocols.js:2829,3069). The gRPC downlink read only the socket, so those bytes were dropped - truncated/corrupted responses for server-first protocols on chained routes.",
+          "fix": "Capture `preRead` from the dial result (Uint8Array, non-empty) and, inside the downstream ReadableStream before the socket read loop, emit it as the first gRPC frame with the VLESS reply header merged in front (identical framing to the existing first-socket-chunk branch, so the header can never be sent twice), counting it into downBytes for traffic accounting.",
+          "red": "With the replay disabled (`if (false && preRead)`): AssertionError [ERR_ASSERTION]: the replayed pre-read and the socket read must be two gRPC frames - actual: 1, expected: 2, exit 1. Source restored immediately and re-verified.",
+          "green": "npm run test:extended -> exit 0; section 6d asserts status 200, exactly two downstream frames, frame[0] = [0x2a,0] + pre-read, frame[1] = the socket read."
+        }
+      ],
+      "test_changes": [
+        "tests/unit/test-extended-protocols.mjs:422 - dropped the invented `ok: true`; the gRPC dial mock now returns the production shape { socket, initialPreRead: null, route: 'direct', mode: 'primary', attempts: [{ route: 'direct', ok: true }] }, so a future guard on a non-existent field fails the suite instead of hiding it.",
+        "tests/unit/test-extended-protocols.mjs section 6c (new) - failure-path regression: 6c-i dial resolves a socket without streams -> 502, safeCloseSocket called exactly once with that socket, nothing written upstream; 6c-ii dial throws ALL_ROUTES_FAILED -> 502, nothing handed to the handler, nothing written upstream. No existing assertion was weakened or removed.",
+        "tests/unit/test-extended-protocols.mjs reply-header fixture - buildVlessPayloadFrame() takes a `version` argument and section 6a sends 0x2a, so the reply-header assertion is now [0x2a, 0] instead of [0, 0]. Red proof: with grpc.js respHeader temporarily hardcoded to new Uint8Array([0, 0]) (the old parsed.vlessVersion bug shape) the suite fails with 'VLESS response header must be the parser-provided [version,0] - 0x2a fails if [0,0] is hardcoded' (exit 1); restoring parsed.responseHeader returns exit 0.",
+        {
+          "test": "tests/unit/test-extended-protocols.mjs section 6d",
+          "change": "New regression for the chained-dial pre-read: the dial mock resolves the production shape with initialPreRead = 'SSH-2.0-NIGHTLINES\\r\\n' and route 'chain', the socket yields 'TAIL-AFTER-PREREAD' then EOF; the test asserts the pre-read is replayed behind the VLESS reply header and before the socket bytes, in two frames."
+        }
+      ],
+      "non_blocking_cleanups": [
+        "receipt.json RUN 4b obfuscate line: 177,909 -> 176,909 bytes headroom (1,048,576 - 871,667). Arithmetic-only correction; the artifact was and remains under 1 MiB.",
+        "dsh-progress-run4b.md:38 does NOT exist anywhere on disk (checked hidden_files/, the goals tree and the repo); the number only appears in receipt.json:317, so nothing else needed correcting. The dangling reference is noted in known_gaps."
+      ],
+      "verification": {
+        "types_check": "npm run types:check -> exit 0 (worker-configuration.d.ts up to date)",
+        "lint": "npm run lint -> exit 0, 0 errors / 0 warnings",
+        "test_extended": "npm run test:extended -> exit 0, PASS (gRPC handler+codec incl. the new 6c-i/6c-ii failure paths and the 6d chained pre-read replay, SS SIP003 AEAD, WSTunnel, SOCKS5-WS, DNSTT DoH, subscriptions)",
+        "test_advanced": "npm run test:advanced -> exit 0, 5/5 (ALL 5/5 ADVANCED NIGHTLINES FEATURES TESTS PASSED)",
+        "test_python": "npm run test:python -> exit 0, 4/4 PYTHON VERIFICATION CHECKS PASSED (Python 3.12.3); bundles_and_types measured the FINAL RUN 4d artifacts: clean_bytes=954789, obf_bytes=871604",
+        "build": "npm run build -> exit 0, worker-single-file.js 954789 bytes, sha256 6d954d56..., signature audit 0 matches across all 52 banned keywords/signatures",
+        "obfuscate": "npm_config_cache=\"$PWD/.tmp-npm-cache\" npx -y javascript-obfuscator@4.1.1 worker-single-file.js --output worker-single-file.obf.js --config config/obfuscate-config.json -> exit 0, 871604 bytes, sha256 9de722c7..., 176972 bytes under the 1 MiB gate",
+        "node_check": "node --check worker-single-file.js -> exit 0; node --check worker-single-file.obf.js -> exit 0",
+        "smoke": "dynamic import of both artifacts: typeof default.fetch === 'function' and default.fetch(new Request(\"https://example.com/favicon.ico\")).status === 200 for clean AND obf (SMOKE PASS)",
+        "bundle_provenance": "esbuild metafile check on the same entry/graph as scripts/build.mjs: src/core/grpc.js is an input (28 inputs total), so the rebuilt bundle contains the fix",
+        "reviewer": "Read-only reviewer (gpt-6.1-sol): VERDICT CHANGES_REQUIRED on the first pass with the initialPreRead defect as the only blocking finding (plus two non-blocking notes and a disclosure that it ran test:advanced, which regenerates dist/assets). The blocking finding was fixed and re-reviewed as a delta; see `runs.run4d.review`."
+      },
+      "environment_note": "The obfuscator ran with npm_config_cache pointed at a repo-local directory because $HOME/.npm is read-only here (EROFS); that cache directory (.tmp-npm-cache) was deleted afterwards, as was the scratch smoke script. The clean bundle is not byte-reproducible by design (scripts/build.mjs derives per-build CSPRNG XOR keys for encoded payloads), which is why its size/hash differ slightly from RUN 4b even though the source delta is small. Artifacts were rebuilt twice in this run: the first build predates the initialPreRead replay fix, so the recorded sizes/hashes are from the final rebuild.",
+      "not_done": "No commit, no push, no deploy, no tag/release. test:all was NOT re-run in this scoped run (only test:extended, test:advanced, test:python, types:check, lint); the RUN 4b 20-suite record above still refers to the pre-RUN 4d tree. The inherited non-blocking gaps (grpc.js write backpressure, doh.js:451 buffering) remain open.",
+      "review": {
+        "reviewer": "read-only subagent (gpt-6.1-sol)",
+        "first_pass": "VERDICT: CHANGES_REQUIRED - blocking: grpc.js discards dialRes.initialPreRead; non-blocking: double safeCloseSocket on cancel+finally (tolerated by protocols.js:582-590), trailing whitespace at src/ui/style.css:306,413,642 makes `git diff --check` exit 2; disclosure: the reviewer ran test:advanced, which regenerates dist/assets (no source edits).",
+        "delta_pass": "VERDICT: APPROVED (no blocking findings) after the initialPreRead replay fix + section 6d regression; see runs.run4d.review.delta_notes."
+      }
+    },
+    "run5a": {
+      "scope": "RUN 5a of 5 - hygiene + FRESH full verification of the whole tree. No commit, no push, no deploy, no tag, no release. Only three things were modified in the tree: src/ui/style.css (trailing whitespace on 3 lines), the two *.sha256 sidecars, and receipt.json + this progress note. Bundles were rebuilt by the normal build/obfuscate steps.",
+      "outcome": "green: git diff --check exit 0 (was 2), full test:all re-run fresh (20 suites / 107 PASS / 0 FAIL / exit 0), build exit 0, obfuscate exit 0, node --check exit 0 on both bundles, dynamic smoke PASS on both, sidecars regenerated and verified with sha256sum -c, gitleaks gate (protect --staged) exit 0 / no leaks found.",
+      "hygiene": [
+        {
+          "item": "trailing whitespace",
+          "file": "src/ui/style.css",
+          "lines": [
+            306,
+            413,
+            642
+          ],
+          "change": "stripped the two-space-only content of exactly those three added lines (sed -i '306s/[ \\t]*$//; 413s/[ \\t]*$//; 642s/[ \\t]*$//' src/ui/style.css). Nothing else in the file was touched: `git diff --numstat src/ui/style.css` stayed 10 added / 10 removed before and after, i.e. the same three lines simply lost their trailing blanks.",
+          "before": "git diff --check -> exit 2, three 'trailing whitespace' reports (style.css:306, 413, 642)",
+          "after": "git diff --check -> exit 0, no output"
+        },
+        {
+          "item": "stale sidecars",
+          "change": "ran only the step-4 loop of tools/nightlines-ship.sh (`stat -c%s` 1 MiB gate + `sha256sum \"$f\" | tee \"$f.sha256\"`) for worker-single-file.js and worker-single-file.obf.js; the rest of the ship script (commit/push/release/deploy, zip, dist) was NOT run.",
+          "note": "At the start of the run both sidecars already matched the on-disk bundles, so the regeneration was a no-op then; it was re-run after the rebuild and that is the authoritative pair recorded in `artifacts.sidecars`. `sha256sum -c` on both -> OK, exit 0."
+        }
+      ],
+      "verification": {
+        "types_check": "npm run types:check -> exit 0 ('Types at worker-configuration.d.ts are up to date'). Wrangler still logs a non-fatal EROFS warning because it tries to write its log under the read-only $HOME/.config.",
+        "lint": "npm run lint (eslint .) -> exit 0, 0 errors / 0 warnings",
+        "test_all": "XDG_CONFIG_HOME=\"$PWD/.tmp-xdg\" npm run test:all -> exit 0; 20 suites; 107 PASS lines; 0 FAIL lines; node:test block in test:xhttp-hardening pass 5 / fail 0; python verifier ALL 4/4 PASSED (Python 3.12.3). Log: test-all-raw.log.",
+        "build": "npm run build -> exit 0; worker-single-file.js 955360 bytes; banner v1.4.0; build emitted the inherited '>900,000 B warning threshold' notice and 'signature audit 0 matches across all 52 banned keywords/signatures'",
+        "obfuscate": "npm_config_cache=\"$PWD/.tmp-npm-cache\" npx -y javascript-obfuscator@4.1.1 worker-single-file.js --output worker-single-file.obf.js --config config/obfuscate-config.json -> exit 0; 871804 bytes",
+        "node_check": "node --check worker-single-file.js -> exit 0; node --check worker-single-file.obf.js -> exit 0",
+        "smoke": "dynamic import() of BOTH bundles: typeof m.default.fetch === 'function' and m.default.fetch(new Request(\"https://example.com/favicon.ico\")).status === 200 -> SMOKE PASS for clean and obf, 2/2 targets, 0 failures, exit 0",
+        "sidecars": "sha256sum -c worker-single-file.js.sha256 worker-single-file.obf.js.sha256 -> OK / OK, exit 0",
+        "python_verifier_after_rebuild": "npm run test:python / python3 tools/verify-nightlines.py re-run standalone after the rebuild -> exit 0, ALL 4/4; bundles_and_types now reports clean_bytes=955360 / obf_bytes=871804, i.e. it measured the RUN 5a artifacts",
+        "git_diff_check": "git diff --check -> exit 0",
+        "gitleaks": "~/.local/bin/gitleaks protect --staged --no-banner --config .gitleaks.toml --redact -> exit 0, 'no leaks found'. Triage scan: gitleaks dir --redact -> 13 findings, all pre-existing classes documented in known_gaps (no secret values printed)."
+      },
+      "environment_note": "$HOME/.npm is read-only (EROFS) here, so the obfuscator ran with npm_config_cache=\"$PWD/.tmp-npm-cache\"; that cache directory was deleted afterwards. All scratch files created by this run were removed (.tmp-testall.log, .tmp-build.log, .tmp-obf.log, .tmp-smoke.mjs and the .tmp-xdg XDG dir, which the suite command recreates with `mkdir -p`). The raw test log was preserved as the gitignored test-all-raw.log so the receipt's raw_log pointer stays truthful.",
+      "not_done": "No commit, no push, no deploy, no tag, no release. tools/nightlines-ship.sh was NOT executed (only its step-4 sidecar loop was reproduced by hand)."
+    }
+  },
+  "artifacts": {
+    "worker-single-file.js": {
+      "size_bytes": 955360,
+      "sha256_actual": "a1027f985396ee4ecfdc257494fce5599da913d09143eabac67f862236456923",
+      "banner": "v1.4.0",
+      "under_1mib": true,
+      "headroom_bytes": 93216,
+      "node_check": "pass",
+      "smoke": "pass (dynamic import -> default.fetch(new Request(\"https://example.com/favicon.ico\")) === 200)",
+      "rebuilt_in": "RUN 5a (npm run build exit 0, after the src/ui/style.css:306,413,642 trailing-whitespace strip; the clean bundle is not byte-reproducible by design, scripts/build.mjs derives per-build CSPRNG XOR keys, so size/hash differ from RUN 4d's 954789 / 6d954d56...)"
+    },
+    "worker-single-file.obf.js": {
+      "size_bytes": 871804,
+      "sha256_actual": "1e1150bb84bf2779f9f75bea38e735947d330329bed8a58776ed6661bcedbd69",
+      "under_1mib": true,
+      "headroom_bytes": 176772,
+      "node_check": "pass",
+      "smoke": "pass (dynamic import -> default.fetch(new Request(\"https://example.com/favicon.ico\")) === 200)",
+      "obfuscator": "javascript-obfuscator@4.1.1 with config/obfuscate-config.json (renameGlobals=false, seed 218)",
+      "rebuilt_in": "RUN 5a (from the RUN 5a clean bundle)"
+    },
+    "sidecars": {
+      "worker-single-file.js.sha256": "a1027f985396ee4ecfdc257494fce5599da913d09143eabac67f862236456923",
+      "worker-single-file.obf.js.sha256": "1e1150bb84bf2779f9f75bea38e735947d330329bed8a58776ed6661bcedbd69",
+      "note": "Regenerated in RUN 5a with `sha256sum <bundle> | tee <bundle>.sha256` (the ship-script step-4 loop only), after the final rebuild, and verified with `sha256sum -c` -> OK / OK. Untracked release sidecars."
+    }
+  },
+  "known_gaps": [
+    "test:e2e / `npm test` (tests/e2e/test.mjs, 15 checks) is still NOT part of test:all and was not executed in RUN 4b nor in the fresh RUN 5a verification; its stale DoH assertion was fixed in RUN 3 but the rest of that suite remains unverified here.",
+    "The XDG_CONFIG_HOME override is required in THIS sandbox only (read-only $HOME/.config). A plain `npm run test:all` on a normal host was not re-verified.",
+    "package-lock.json still declares root version 1.3.0 (lines 3 and 9); the identical stale value exists in the upstream v1.4.0 reference tree and `npm ci` succeeds - left untouched.",
+    "Two inherited test label strings still print old versions (test:gaming-doh prints 'v1.3.0', test:xhttp prints 'v1.0.0'). Cosmetic only; both suites pass.",
+    "NON-BLOCKING (reviewer-noted, deliberately deferred in RUN 4b): src/core/grpc.js awaits safeWriteSocket() per frame with no write-queue watermark, so a slow remote plus a fast client can buffer inside the isolate.",
+    "NON-BLOCKING (reviewer-noted, deliberately deferred in RUN 4b): src/core/doh.js:451 buffers the whole upstream DoH response with `await res.arrayBuffer()` instead of streaming it.",
+    "No commit, push, or deploy was performed in RUN 4b.",
+    "RUN 4d is a scoped fix run: after the src/core/grpc.js dial-guard fix the bundles were rebuilt and test:extended / test:advanced / test:python / types:check / lint all exit 0, but `npm run test:all` (20 suites) was NOT re-run, so the 20-suite totals in `tests` predate the RUN 4d tree.",
+    "receipt.json files_changed lists dsh-progress-run4b.md, but no such file exists anywhere on disk (hidden_files/, the goals tree, the repo). It was never written in RUN 4b; the only place the 177,909 headroom figure lived was receipt.json:317, which RUN 4d corrected to 176,909.",
+    "No commit, push, or deploy was performed in RUN 4d.",
+    "NON-BLOCKING (found by the RUN 4d reviewer, not fixed - pre-existing, outside the allowed file set): src/core/grpc.js cancels and finalises with two safeCloseSocket calls on the same socket (cancel() plus the stream's finally). protocols.js:582-590 tolerates repeated closure, so this is not an established runtime failure, but cleanup is not strictly once-only.",
+    "FIXED in RUN 5a: src/ui/style.css:306,413,642 carried trailing whitespace and made `git diff --check` exit 2; the three lines were stripped and `git diff --check` now exits 0.",
+    "The RUN 4d reviewer disclosed that it ran `npm run test:advanced`, which invokes scripts/export-static-assets.mjs and deletes/recreates dist/assets. dist/ is a generated, gitignored tree, so no source or receipt content changed.",
+    "RUN 5a DID re-run `npm run test:all` fresh on the current tree (20 suites / 107 PASS / 0 FAIL / exit 0) - the first run since RUN 4b whose 20-suite numbers describe the tree that was on disk when the suite started. Caveat: the bundles were rebuilt AFTER that suite run (RUN 5a build/obfuscate step), so test:python's bundles_and_types assertion inside that run measured 954789 / 871604 rather than the final 955360 / 871804; the python verifier was re-run standalone after the rebuild and passes 4/4 on the final bytes.",
+    "No commit, push, deploy, tag or release was performed in RUN 5a. `git diff --check` is clean but the v1.4.0 merge is still uncommitted.",
+    "gitleaks triage (RUN 5a, counts only, no values printed): `gitleaks protect --staged` on the staged tree -> exit 0, no leaks. Whole-tree `gitleaks dir --redact` -> 13 findings: 4 generic-api-key in src/ui/app.js (demo seed records in tracked UI source - escalate, confirm intentional demo data), 3 generic-api-key in the tracked worker-single-file.js bundle (high-entropy 8-char windows inside 96-char base64-encoded subscription blobs - false positives; the HEAD bundle had 2 of the same class, the third arrives with the v1.4.0 merge sources), 1 generic-api-key each in tests/unit/test-advanced-features.mjs, test-extended-protocols.mjs, test-hardening.mjs and test-hybrid-nodes.mjs (synthetic test tokens), 1 github-pat in docs/archive/NIGHTLINES-v1.0.0-AUDIT-REPORT.md and 1 jfrog-identity-token in tests/fixtures/revised/export-snapshots.json (hex/encoded fixtures). All of them are pre-existing: no finding sits in source this run changed (the only source edit was the whitespace strip on src/ui/style.css:306,413,642, which has none), and the three worker-single-file.js hits are the documented base64-blob false-positive class that reappears because RUN 5a rebuilt that generated bundle from otherwise unchanged sources (the HEAD bundle carries 2 of the same class). Nothing was allowlisted to force the count to zero.",
+    "RUN 5a keeps the inherited size warnings: the clean bundle at 955360 bytes is above the build script's 900,000 B warning threshold (but 93,216 bytes under the 1 MiB Workers limit) and the obfuscated bundle sits 176,772 bytes under 1 MiB. The clean bundle's size/hash are not byte-reproducible by design (per-build CSPRNG XOR keys in scripts/build.mjs), so the RUN 5a numbers differ from RUN 4d's 954789 / 6d954d56... for a source delta of three whitespace-only lines plus the rebuild."
   ],
-  "summary": "Completed Nightlines 1.3.0 P3 with 192-bit constant-time subscription tokens and user revocation, hardened status-only /sub/<token> plus SHA-256 one-time /sub/pass/<token> with concurrent race guard, limited-use Private DoH with 4 KiB streaming bounds and per-token daily/burst quotas, clean (899,914 B) and obfuscated (828,275 B) release artifacts under 1 MiB, and 18/18 test:all plus 8/8 test:vpc passing."
+  "files_changed": [
+    "SECURITY.md",
+    "package.json",
+    "wrangler.toml",
+    "worker-single-file.js",
+    "src/core/version.js",
+    "src/core/changes.js",
+    "src/core/protocols.js",
+    "src/core/storage.js",
+    "src/core/sub.js",
+    "src/core/subscription-cache.js",
+    "src/core/warp-registration.js",
+    "src/core/worker.js",
+    "src/core/doh.js",
+    "src/core/grpc.js",
+    "src/core/shadowsocks.js",
+    "src/core/wstunnel.js",
+    "src/core/hybrid-nodes.js",
+    "src/core/amneziawg.js",
+    "src/core/quota-guard.js",
+    "src/ui/app.js",
+    "src/ui/index.html",
+    "src/ui/style.css",
+    "tests/unit/test-release-invariants.mjs",
+    "tests/unit/test-advanced-features.mjs",
+    "tests/unit/test-extended-protocols.mjs",
+    "tests/unit/test-hybrid-nodes.mjs",
+    "config/wrangler.assets.toml",
+    "scripts/build-standalone-light.mjs",
+    "scripts/export-static-assets.mjs",
+    "docker-bridges/dnstt-bridge/README.md",
+    "docker-bridges/dnstt-bridge/setup.sh",
+    "docker-bridges/dnstt-bridge/docker-compose.yml",
+    "docs/archive/NIGHTLINES-v1.0.0-AUDIT-REPORT.md",
+    "CHANGELOG.md",
+    "README.md",
+    "tests/e2e/test-smoke.mjs",
+    "tests/e2e/test.mjs",
+    "receipt.json",
+    "dsh-progress-run3.md",
+    "dsh-progress-run4b.md",
+    "dsh-nl140-run5a-notes.md"
+  ],
+  "summary": "Selective v1.4.0 merge from nl140-src/Nightlines-main into nightlines-vpc (RUN 1: 33 files copied — 16 modified, 17 new — plus CHANGELOG.md [1.4.0] and this receipt). RUN 2 verified the build: npm ci (186 packages), types:check exit 0, lint 0 errors / 0 warnings, build exit 0 producing a 954569-byte clean bundle with the v1.4.0 banner that passes node --check and a dynamic fetch smoke (HTTP 200 on /favicon.ico). RUN 2b freshly verified the obfuscated bundle (871574 bytes, 177002 bytes headroom, node --check exit 0, same dynamic smoke) and removed a 64M stray npm cache. RUN 3 (this update) ran the real full suite: `XDG_CONFIG_HOME=\"$PWD/.tmp-xdg\" npm run test:all` exited 0 with all 20 suites green — 107 PASS assertion-group lines, 0 FAIL lines, plus 5/5 node:test cases in test:xhttp-hardening and 4/4 python verification checks — and additionally ran test:hybrid (6/6), test:advanced (5/5) and test:extended (pass) as separate commands. Three failure classes were root-caused and fixed without weakening any assertion: (1) stale DoH page brand string in test-smoke/test.mjs replaced by the shipped v1.4.0 markup plus a stricter second check; (2) incomplete version bump — src/core/worker.js, scripts/build.mjs and README.md still said v1.3.0 while package.json/changes.js said 1.4.0, breaking tools/verify-nightlines.py parity; (3) sandbox-only wrangler EROFS on $HOME/.config handled via XDG_CONFIG_HOME. No commit, push, deploy, or rebuild was performed; all numbers above are observed command output, none estimated. RUN 4b fixed the six blocking review defects: the gRPC initial payload now comes from parsed.rawClientData and is actually written to the remote socket, frames that follow the header frame in the same chunk are forwarded in order, the VLESS reply header uses parsed.responseHeader, the Xray exporter emits grpc/grpcSettings plus the Shadowsocks cipher method (and the test's wrong subToken password expectation was corrected to the UUID the server really keys on), quota evaluation reads usedToday, and the Clash profile finishes its dns block before the root tun block; the 1.0.0 audit report was moved to docs/archive as a pure rename. Rebuilt artifacts: clean 954620 bytes (sha256 356d053b...), obf 871667 bytes (sha256 d68b78db...), both passing a dynamic fetch smoke; lint 0/0; full test:all exit 0 with 20/20 suites and 107 PASS / 0 FAIL. RUN 4d closed the single blocking issue from the RUN 4c re-review: src/core/grpc.js no longer guards on a non-existent `dialRes.ok` (dialXhttpOutbound resolves {socket, initialPreRead, route, mode, attempts} and throws on failure), so a real dial now reaches the payload pump instead of a 502 with a leaked socket; the unusable-socket branch closes the handed socket before answering 502, and the dial throw path maps to 502. The test mock was changed to the production shape (no invented ok:true) and two failure-path regressions were added (6c-i close-and-502, 6c-ii throw-and-502); the reply-header fixture now sends VLESS version 0x2a so a hardcoded [0,0] fails. Red was observed for both fixes (502 !== 200 at test-extended:476 with the old guard; '0x2a fails if [0,0] is hardcoded' with the old header bug). The 177,909 headroom figure in the RUN 4b record was corrected to 176,909 (dsh-progress-run4b.md never existed). Artifacts rebuilt in RUN 4d: clean 954318 bytes (sha256 12b654b9...), obf 871165 bytes (sha256 c9b17654..., 177411 bytes under 1 MiB), both node --check clean and both passing the dynamic fetch smoke; types:check, lint, test:extended, test:advanced and test:python all exit 0. No commit, push, deploy or release. The RUN 4d reviewer then caught a second, pre-existing blocking defect in the same handler: it discarded dialRes.initialPreRead, the bytes a chained HTTPS-CONNECT dial already consumed while negotiating (chain.js leftover -> protocols.js initialPreRead, replayed by the XHTTP path but not by the gRPC path). The downlink now replays those bytes as the first gRPC frame behind the VLESS reply header and counts them for traffic; section 6d reproduces the loss (red: 1 frame instead of 2) and proves the fix. Final RUN 4d artifacts: clean 954789 bytes (sha256 6d954d56...), obf 871604 bytes (sha256 9de722c7..., 176972 bytes under 1 MiB). RUN 5a (this update) is the hygiene + FRESH full-verification run, and it changed no product logic: the only source edit was stripping trailing whitespace on src/ui/style.css:306,413,642 (the three lines `git diff --check` flagged), which took that check from exit 2 to exit 0; the only other writes were the two *.sha256 sidecars (regenerated with the ship script's step-4 loop only, `sha256sum <bundle> | tee <bundle>.sha256`, verified with `sha256sum -c` -> OK/OK) and this receipt plus ./dsh-nl140-run5a-notes.md. tools/nightlines-ship.sh was NOT run. Fresh verification on the current tree: `npm run types:check` exit 0, `npm run lint` exit 0 (0 errors / 0 warnings), `XDG_CONFIG_HOME=\"$PWD/.tmp-xdg\" npm run test:all` exit 0 with 20 suites / 107 PASS lines / 0 FAIL lines / 5-of-5 node:test cases / python 4-of-4, `npm run build` exit 0 (955360-byte clean bundle, v1.4.0 banner), obfuscate with javascript-obfuscator@4.1.1 exit 0 (871804 bytes, 176772 bytes under the 1 MiB gate), `node --check` exit 0 on both bundles, and a dynamic smoke that imported BOTH bundles and asserted typeof default.fetch === \"function\" plus HTTP 200 for https://example.com/favicon.ico (2/2 PASS). The bundles were rebuilt after the suite run, so the python verifier was re-run standalone on the final bytes (4/4 PASS, clean_bytes=955360 / obf_bytes=871804). gitleaks: `protect --staged` exit 0, no leaks found; the whole-tree triage scan reports 13 pre-existing findings (counts and paths only, no values) - none in source this run changed; the 3 hits inside worker-single-file.js are the documented base64-blob false-positive class in generated output that RUN 5a rebuilt from otherwise unchanged sources. No commit, no push, no deploy, no tag, no release."
 }

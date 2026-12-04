@@ -15,8 +15,8 @@ Hanya rilis stabil terbaru yang menerima pembaruan keamanan.
 
 | Versi | Status |
 | --- | --- |
-| `1.0.0` | Didukung |
-| `< 1.0.0` | Tidak didukung |
+| `1.3.x` | Didukung |
+| `< 1.3.x` | Tidak didukung |
 
 ## Integritas Rilis
 

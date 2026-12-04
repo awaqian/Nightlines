@@ -4,13 +4,13 @@ import { DEFAULT_RELEASE_PUBLIC_KEY, resolveReleasePublicKey } from '../../src/c
 import { decryptCfApiToken, encryptCfApiToken, resolveCfApiKeyBytes } from '../../src/core/crypto.js';
 
 const VERSION = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
-assert.equal(VERSION, '1.3.0', 'package.json version must be 1.3.0');
+assert.equal(VERSION, '1.4.0', 'package.json version must be 1.4.0');
 
 // 1. Bundle banner must match the current version (validateModule contract)
 const bytes = fs.readFileSync('worker-single-file.js');
 const firstLine = bytes.toString('utf8').split(/\r?\n/, 1)[0];
 assert.equal(firstLine, `// NIGHTLINES v${VERSION} — Cloudflare Workers Standalone Edition`);
-console.log('PASS [1/5] Bundle banner matches v1.3.0.');
+console.log('PASS [1/5] Bundle banner matches v1.4.0.');
 
 // 2. Test private key purged from the working tree and git-ignored
 assert.equal(fs.existsSync('tests/fixtures/revised/TEST-ONLY-keys.json'), false, 'TEST-ONLY-keys.json must not exist in the working tree');

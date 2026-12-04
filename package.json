@@ -1,18 +1,21 @@
 {
   "name": "nightlines",
-  "version": "1.3.0",
-  "description": "Serverless multi-protocol proxy panel (VLESS WS/XHTTP, VMess AEAD, Trojan, Private DoH, Telegram Web Proxy) for Cloudflare Workers & Pages.",
+  "version": "1.4.0",
+  "description": "Serverless multi-protocol proxy panel (VLESS WS/XHTTP/gRPC, VMess AEAD, Trojan, Shadowsocks SIP003 WS, WSTunnel, SOCKS5-WS, DNSTT-Ready DoH, Telegram Web Proxy) for Cloudflare Workers & Pages.",
   "scripts": {
     "build": "node scripts/build.mjs && node scripts/build-installer.mjs",
+    "build:light": "node scripts/build-standalone-light.mjs",
     "build:pages": "node scripts/build.mjs --pages && node scripts/build-installer.mjs",
     "build:installer": "node scripts/build-installer.mjs",
     "build:lab": "node scripts/build-lab.mjs",
+    "build:assets": "node scripts/export-static-assets.mjs",
     "types": "wrangler types",
     "types:check": "wrangler types --check",
     "dev": "node scripts/build.mjs && wrangler dev --local",
     "deploy": "node scripts/build.mjs && wrangler deploy",
     "deploy:central": "node scripts/build.mjs && wrangler deploy --config config/wrangler.central.toml",
     "deploy:installer": "wrangler deploy --config config/wrangler.installer.toml",
+    "deploy:assets": "node scripts/export-static-assets.mjs && wrangler deploy --config config/wrangler.assets.toml",
     "lint": "eslint .",
     "test": "node tests/e2e/test.mjs",
     "test:storage": "node tests/unit/test-storage.mjs",
@@ -32,10 +35,13 @@
     "test:release": "node tests/unit/test-release-invariants.mjs",
     "test:primary-chain": "node tests/unit/test-primary-chain.mjs",
     "test:vpc": "node tests/unit/test-vpc-chain.mjs",
+    "test:hybrid": "node tests/unit/test-hybrid-nodes.mjs",
+    "test:advanced": "node tests/unit/test-advanced-features.mjs",
+    "test:extended": "node tests/unit/test-extended-protocols.mjs",
     "test:python": "python3 tools/verify-nightlines.py",
     "test:installer": "node tests/e2e/test-installer.mjs",
     "test:e2e": "npm run test:installer && npm test",
-    "test:all": "npm run test:storage && npm run test:network && npm run test:releases && npm run test:regression && npm run test:pages && npm run test:smoke && npm run test:vmess && npm run test:chain && npm run test:fallback && npm run test:compat && npm run test:hardening && npm run test:primary-chain && npm run test:vpc && npm run test:gaming && npm run test:xhttp && npm run test:xhttp-hardening && npm run test:release && npm run test:python"
+    "test:all": "npm run test:storage && npm run test:network && npm run test:releases && npm run test:regression && npm run test:pages && npm run test:smoke && npm run test:vmess && npm run test:chain && npm run test:fallback && npm run test:compat && npm run test:hardening && npm run test:primary-chain && npm run test:vpc && npm run test:hybrid && npm run test:advanced && npm run test:gaming && npm run test:xhttp && npm run test:xhttp-hardening && npm run test:release && npm run test:python"
   },
   "devDependencies": {
     "@babel/generator": "^7.29.12",

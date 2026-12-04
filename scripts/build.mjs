@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * NIGHTLINES v1.3.0 — Total-AST Polymorphic + Gzip-XOR Stealth Build Pipeline
+ * NIGHTLINES v1.4.0 — Total-AST Polymorphic + Gzip-XOR Stealth Build Pipeline
  *
  * Combines & upgrades the proven Cloudflare Worker stealth architectures from production panels:
  *   1. Subsets JetBrains Mono & Vazirmatn (Regular + Bold) via single-process cached Python (`tools/subset-fonts.py`).

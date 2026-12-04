@@ -1,34 +1,22 @@
 export const INSTALLED_CHANGES = {
-  version: '1.3.0',
-  edition: '1.3.0',
+  version: '1.4.0',
+  edition: '1.4.0',
   items: [
     {
-      id: 'Binding Native Workers Rate Limiting ([[ratelimits]]) aktif secara default beserta helper checkNativeRateLimit umum untuk melindungi /api/login, /api/setup, token DoH (/dns-query/), dan /sub/ (fallback otomatis ke DO/memori bila binding tidak ada).',
-      en: 'Enabled Native Workers Rate Limiting ([[ratelimits]]) by default with generalized checkNativeRateLimit protecting /api/login, /api/setup, DoH tokens (/dns-query/), and /sub/ (automatic DO/memory fallback when unbound).',
+      id: 'Protokol native Cloudflare Workers baru di luar VLESS/VMess/Trojan: Shadowsocks SIP003 over WebSocket (aes-128-gcm AEAD native Web Crypto & mode none hemat CPU), Raw TCP-over-WebSocket (/wst untuk OpenSSH/HTTP Custom/wstunnel), SOCKS5-over-WebSocket (/socks-ws untuk gost), dan transport HTTP/2 gRPC (Hunk).',
+      en: 'Added native Cloudflare Workers protocols beyond VLESS/VMess/Trojan: Shadowsocks SIP003 over WebSocket (Web Crypto aes-128-gcm AEAD & low-CPU none mode), Raw TCP-over-WebSocket (/wst for OpenSSH/HTTP Custom/wstunnel), SOCKS5-over-WebSocket (/socks-ws for gost), and HTTP/2 gRPC (Hunk) transport.',
     },
     {
-      id: 'Penguatan Mode Stealth & validasi adminPath: menolak bentrok adminPath dengan rute XHTTP serta /favicon, menolak aktivasi stealthMode dengan adminPath "/panel", memblokir /panel saat adminPath rahasia aktif, dan mengembalikan decoy pada probing TG Bridge/DoH/Sub.',
-      en: 'Hardened Stealth Mode and adminPath validation: prevents collisions with XHTTP routes and /favicon, rejects stealthMode with default "/panel" adminPath, blocks unauthenticated /panel when a secret adminPath is set, and serves decoys on TG Bridge/DoH/Sub probes.',
+      id: 'Mesin Private DoH dimodularisasi ke src/core/doh.js dengan parser RFC 1035, mode DNSTT passthrough otomatis (bypass cache untuk TXT/NULL/dnsttDomain + multi-resolver failover), dan canonical POST/GET wire cache dengan TXID rewrite sesuai TTL DNS asli (30-300 detik).',
+      en: 'Modularized Private DoH into src/core/doh.js with an RFC 1035 wire parser, automatic DNSTT passthrough (no-cache for TXT/NULL/dnsttDomain + multi-resolver failover), and canonical POST/GET wire caching with TXID rewrite honoring real DNS TTL (30-300s).',
     },
     {
-      id: 'Penambahan opsi udpBypassDirect (default nonaktif) beserta toggle panel untuk merutekan trafik UDP non-DNS langsung ke DIRECT di konfigurasi Xray, Sing-box, dan Clash/Mihomo tanpa melewati blockQuic.',
-      en: 'Added udpBypassDirect option (default off) with a panel toggle to route non-DNS UDP traffic directly to DIRECT in Xray, Sing-box, and Clash/Mihomo configs while preserving blockQuic precedence.',
+      id: 'Paket pendamping docker-bridges/dnstt-bridge untuk menjalankan dnstt-server (UDP 53 -> loopback SOCKS5) di VPS yang dipasangkan dengan Nightlines Private DoH Relay.',
+      en: 'Added docker-bridges/dnstt-bridge companion package to run dnstt-server (UDP 53 -> loopback SOCKS5) on a VPS fronted by Nightlines Private DoH Relay.',
     },
     {
-      id: 'Memaparkan status udpBypassDirect pada GET /api/routes serta status pin tanda tangan Ed25519 (signaturePinned, signaturePinSource) pada payload admin.',
-      en: 'Exposed udpBypassDirect in GET /api/routes and Ed25519 release key pinning status (signaturePinned, signaturePinSource) in the admin payload.',
-    },
-    {
-      id: 'P3 — Generator langganan multi-klien yang diperkeras (token acak 192-bit, perbandingan constant-time, pencabutan pengguna + rotasi token, header no-store/nosniff/no-referrer/noindex, dan redaksi log token).',
-      en: 'P3 — Hardened multi-client subscription generator (192-bit random tokens, constant-time token lookup, subscriber revocation + token rotation, no-store/nosniff/no-referrer/noindex headers, and log token redaction).',
-    },
-    {
-      id: 'P3 — Press Pass diperkeras: halaman peramban /sub/<token> hanya menampilkan ringkasan status secara bawaan dan kartu penuh diberikan lewat tautan sementara sekali pakai /sub/pass/<token> (hash SHA-256, TTL, batas pakai, CSP).',
-      en: 'P3 — Hardened Press Pass: browser /sub/<token> renders a status-only card by default while full node credentials are issued via expiring one-time /sub/pass/<token> links (SHA-256 hashed, TTL, max uses, CSP).',
-    },
-    {
-      id: 'P3 — Private DoH pemakaian terbatas: menolak UUID mentah, batas ukuran streaming 4 KiB, kuota harian/burst per token (dohDailyLimitPerToken), dan peringatan bukan DNS seluruh rumah/router.',
-      en: 'P3 — Limited-use Private DoH: rejects raw UUID tokens, enforces 4 KiB streaming body bounds, applies per-token daily/burst quotas (dohDailyLimitPerToken), and warns against whole-home/router DNS use.',
+      id: 'Ekspor langganan URI, Clash/Mihomo YAML, dan Sing-box JSON kini mendukung node Shadowsocks WS (v2ray-plugin) serta VLESS gRPC secara native, disertai unslop CSS untuk tampilan panel lebih bersih dan ringan.',
+      en: 'Native URI, Clash/Mihomo YAML, and Sing-box JSON subscription exports now support Shadowsocks WS (v2ray-plugin) and VLESS gRPC nodes, paired with CSS unslop for a leaner panel UI.',
     },
   ],
 };

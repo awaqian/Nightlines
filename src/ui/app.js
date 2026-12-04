@@ -1068,7 +1068,7 @@
         tokensDashboardUrl: 'https://dash.cloudflare.com/profile/api-tokens'
       },
       settings: {
-        enableVless: true, enableVmess: true, vmessSecurity: 'auto', enableTrojan: true, killSwitch: false,
+        enableVless: true, enableVmess: true, vmessSecurity: 'auto', enableTrojan: true, killSwitch: false, enableShadowsocks: false, ssMethod: 'aes-128-gcm', ssPath: '/ss', enableWstunnel: false, wstPath: '/wst', socksWsPath: '/socks-ws', enableGrpc: false, grpcServiceName: 'NightlinesTun', dnsttDomain: '',
         gamingPreset: false, gamingRegion: 'sg-jp', gamingCloudfrontDomain: '', gamingUdpOverTcp: true, gamingBypassMlbb: true, udpBypassDirect: false, tcpKeepAliveIdle: 100,
         wsPath: '/', earlyData: 2048,
         tlsPorts: [443, 8443, 2053, 2083, 2087, 2096],
@@ -1085,6 +1085,7 @@
         outboundDeployMode: 'standalone',
         chainViaVpc: false,
         chainVpcHost: '',
+        externalVpsNodes: [],
         enableTgProxy: true,
         tgProxySecret: '9f8e7d6c5b4a39281726354455667788',
         tgProxyDomain: '',
@@ -2085,6 +2086,15 @@
     if ($('s-vmess')) $('s-vmess').checked = s.enableVmess !== false;
     if ($('s-vmess-sec')) $('s-vmess-sec').value = s.vmessSecurity || 'auto';
     $('s-trojan').checked = Boolean(s.enableTrojan);
+    if ($('s-ss')) $('s-ss').checked = Boolean(s.enableShadowsocks);
+    if ($('s-ss-method')) $('s-ss-method').value = s.ssMethod || 'aes-128-gcm';
+    if ($('s-ss-path')) $('s-ss-path').value = s.ssPath || '/ss';
+    if ($('s-wst')) $('s-wst').checked = Boolean(s.enableWstunnel);
+    if ($('s-wst-path')) $('s-wst-path').value = s.wstPath || '/wst';
+    if ($('s-socksws-path')) $('s-socksws-path').value = s.socksWsPath || '/socks-ws';
+    if ($('s-grpc')) $('s-grpc').checked = Boolean(s.enableGrpc);
+    if ($('s-grpc-svc')) $('s-grpc-svc').value = s.grpcServiceName || 'NightlinesTun';
+    if ($('s-dnstt-domain')) $('s-dnstt-domain').value = s.dnsttDomain || '';
     $('s-http-on').checked = Boolean(s.enableHttpPorts);
 
     if ($('s-gaming-preset')) $('s-gaming-preset').checked = Boolean(s.gamingPreset);
@@ -2133,6 +2143,7 @@
     $('s-chain').value = s.chainProxy || '';
     if ($('s-chain-vpc')) $('s-chain-vpc').checked = Boolean(s.chainViaVpc);
     if ($('s-chain-vpc-host')) $('s-chain-vpc-host').value = s.chainVpcHost || '';
+    if ($('s-external-vps-nodes')) $('s-external-vps-nodes').value = Array.isArray(s.externalVpsNodes) ? s.externalVpsNodes.join('\n') : '';
     hydrateCloadyFields(s.chainProxy || '');
     var deployMode = (s.outboundDeployMode === 'vps' || (!s.outboundDeployMode && String(s.chainProxy || '').trim())) ? 'vps' : 'standalone';
     setOutboundDeployMode(deployMode);
@@ -2189,6 +2200,15 @@
       enableVmess: $('s-vmess') ? $('s-vmess').checked : true,
       vmessSecurity: $('s-vmess-sec') ? $('s-vmess-sec').value : 'auto',
       enableTrojan: $('s-trojan').checked,
+      enableShadowsocks: $('s-ss') ? $('s-ss').checked : false,
+      ssMethod: $('s-ss-method') ? $('s-ss-method').value : 'aes-128-gcm',
+      ssPath: $('s-ss-path') ? ($('s-ss-path').value.trim() || '/ss') : '/ss',
+      enableWstunnel: $('s-wst') ? $('s-wst').checked : false,
+      wstPath: $('s-wst-path') ? ($('s-wst-path').value.trim() || '/wst') : '/wst',
+      socksWsPath: $('s-socksws-path') ? ($('s-socksws-path').value.trim() || '/socks-ws') : '/socks-ws',
+      enableGrpc: $('s-grpc') ? $('s-grpc').checked : false,
+      grpcServiceName: $('s-grpc-svc') ? ($('s-grpc-svc').value.trim() || 'NightlinesTun') : 'NightlinesTun',
+      dnsttDomain: $('s-dnstt-domain') ? $('s-dnstt-domain').value.trim() : '',
       enableHttpPorts: $('s-http-on').checked,
       gamingPreset: $('s-gaming-preset') ? $('s-gaming-preset').checked : false,
       gamingRegion: $('s-gaming-region') ? $('s-gaming-region').value : 'sg-jp',
@@ -2232,6 +2252,7 @@
       outboundDeployMode: _outboundDeployMode,
       chainViaVpc: _outboundDeployMode === 'vps' && $('s-chain-vpc') ? Boolean($('s-chain-vpc').checked) : false,
       chainVpcHost: $('s-chain-vpc-host') ? $('s-chain-vpc-host').value.trim() : '',
+      externalVpsNodes: $('s-external-vps-nodes') ? $('s-external-vps-nodes').value.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean) : [],
 
       enableTgProxy: $('s-tgproxy') ? $('s-tgproxy').checked : true,
       tgProxySecret: $('s-tgsecret') ? $('s-tgsecret').value.trim() : '',

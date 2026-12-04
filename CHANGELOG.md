@@ -4,6 +4,28 @@ Semua perubahan penting pada proyek Nightlines dicatat di berkas ini.
 
 Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/) dan [Semantic Versioning](https://semver.org/).
 
+## [1.4.0] - 2026-12-04
+
+### Ditambahkan (Protokol Native Baru)
+- **Shadowsocks SIP003 over WebSocket (`/ss`):** Modul baru `src/core/shadowsocks.js` — AEAD `aes-128-gcm` memakai Web Crypto native plus mode `none` yang hemat CPU, plugin `v2ray-plugin;mode=websocket;tls`, diaktifkan lewat `enableShadowsocks` + `ssMethod` + `ssPath` (KV, API settings, dan panel admin).
+- **Raw TCP-over-WebSocket (`/wst`):** `src/core/wstunnel.js` — terowongan TCP mentah untuk OpenSSH / HTTP Custom / klien wstunnel, aktif lewat `enableWstunnel` + `wstPath`.
+- **SOCKS5-over-WebSocket (`/socks-ws`):** SOCKS5 tanpa-autentikasi di atas WebSocket untuk klien gost, path dapat diubah lewat `socksWsPath`.
+- **Transport gRPC Hunk (HTTP/2 `application/grpc`):** `src/core/grpc.js` — inbound VLESS/Trojan di atas gRPC dengan `grpcServiceName` (bawaan `NightlinesTun`), dipanggil dari `src/core/worker.js` sebelum rute XHTTP.
+- **Mesin Private DoH dimodularisasi + DNSTT passthrough:** `src/core/doh.js` — parser wire RFC 1035, bypass cache untuk TXT/NULL/`dnsttDomain` dengan failover multi-resolver, cache POST/GET kanonik yang menulis ulang TXID sesuai TTL DNS asli (30–300 detik), dan burst khusus `DOH_DNSTT_BURST_PER_MIN`.
+- **`docker-bridges/dnstt-bridge/`:** Paket pendamping `dnstt-server` (UDP 53 → SOCKS5 loopback) berisi `README.md`, `setup.sh`, dan `docker-compose.yml`.
+- **Node hybrid, AmneziaWG, dan Quota Guard:** `src/core/hybrid-nodes.js` (`externalVpsNodes`), `src/core/amneziawg.js` (`generateAmneziaWgProfile`), `src/core/quota-guard.js` (`getQuotaGuardSnapshot`, `runScheduledMaintenance`) beserta contoh Cron Trigger opsional di `wrangler.toml`.
+
+### Diperkuat
+- **Ekspor langganan Shadowsocks WS + VLESS gRPC:** `src/core/sub.js` menambah `makeShadowsocksWsUri`, `makeVlessGrpcUri`, dukungan Clash/Mihomo (`plugin: v2ray-plugin`, `network: grpc`, `grpc-opts`) dan Sing-box (`transport: grpc`), sehingga node baru langsung tersedia di URI, YAML, dan JSON.
+- **CSS unslop:** `src/ui/style.css` membuang bayangan kartu berlebih (`--sh-card`) agar panel lebih bersih dan ringan.
+- **Rilis & alat bantu:** `src/core/version.js` menjadi konstanta `PANEL_VERSION = '1.4.0'`; `package.json` naik ke 1.4.0 dengan skrip `build:light`, `build:assets`, `deploy:assets`, `test:hybrid`, `test:advanced`, `test:extended`, serta `scripts/build-standalone-light.mjs`, `scripts/export-static-assets.mjs`, dan `config/wrangler.assets.toml`.
+
+### English Summary
+- New native protocols on Workers: Shadowsocks SIP003 over WS (aes-128-gcm via Web Crypto + low-CPU `none`), Raw TCP-over-WS (`/wst`), SOCKS5-over-WS (`/socks-ws`), and VLESS/Trojan over HTTP/2 gRPC (Hunk).
+- Private DoH extracted into `src/core/doh.js` with an RFC 1035 wire parser, automatic DNSTT passthrough (TXT/NULL/`dnsttDomain`, multi-resolver failover) and canonical wire caching with TXID rewrite honoring real TTL (30–300s).
+- Added `docker-bridges/dnstt-bridge/` companion, hybrid external VPS nodes, AmneziaWG profile generator, and Quota Guard maintenance helpers.
+- Subscription exports (URI, Clash/Mihomo YAML, Sing-box JSON) now cover Shadowsocks WS (`v2ray-plugin`) and VLESS gRPC; panel CSS unslopped (card shadows removed).
+
 ## [1.3.0] - 2026-12-03
 
 ### Ditambahkan / Diperkuat (Hardening P1)

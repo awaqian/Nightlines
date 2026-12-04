@@ -387,7 +387,8 @@ async function main() {
     });
     assert.equal(dohHtmlRes.status, 200);
     const dohHtml = await dohHtmlRes.text();
-    assert(dohHtml.includes('NIGHTLINES · PRIVATE DoH'));
+    assert(dohHtml.includes('NIGHTLINES Private DoH'), 'DoH HTML guide must render its NIGHTLINES brand heading');
+    assert(dohHtml.includes('NOT WHOLE-HOME DNS'), 'DoH HTML guide must render the limited-scope notice');
     assert(!/\p{Extended_Pictographic}/u.test(dohHtml), 'DoH HTML guide must contain 0 emojis');
 
     const dohJson = await (await fetch(`${BASE}/dns-query/${user.subToken}?name=example.com&type=A`)).json();
